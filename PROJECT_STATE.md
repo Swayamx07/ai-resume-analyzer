@@ -41,43 +41,47 @@ Build a reliable, secure, multi-user Resume Analysis Platform that:
 | Recommendation skill normalization | **VERIFIED** | `utils/recommendJobs.js` now delegates directly to `calculateScore` + `skillResolver` (Option S2), excluding `NEEDS_REVIEW` roles and unifying alias matching (`tests/recommendJobs.test.js`). |
 | Frontend build & ESLint | **VERIFIED** | Dead broken `Results.jsx` and unused `ResumeUpload.jsx` removed; `App.jsx` & `DashboardLayout.jsx` lint fixes applied; `npm --prefix client run lint` (`0` errors) and `npm --prefix client run build` pass. |
 | Workspace & governance skill discovery | **VERIFIED** | Antigravity opened on repo root `d:\Resume Analyzer\ai-resume-analyzer`; `AGENTS.md` auto-loaded as workspace rule (`PARTIAL` evidence label included) and both custom skills (`.agents/skills/project-task/SKILL.md`, `.agents/skills/task-verification/SKILL.md`) plus 9 UI skills auto-discovered (verified 2026-12-13). Duplicate staging pack absent. |
-| CI/CD, deployment, monitoring | **PARTIAL** (CI & observability **VERIFIED**; deployment **PENDING**) | `.github/workflows/ci.yml` configured with MongoDB 7 service, backend/frontend lint, unit & integration tests, and Vite build; `GET /api/health`, `GET /api/ready`, request IDs, and redacting JSON logger (`utils/logger.js`, `utils/metrics.js`) verified (`tests/apiProtectionAndHealth.test.js`, `tests/reliabilityAndConcurrency.test.js`). Production deployment remains **PENDING** (`P4-01`). |
+| CI/CD, deployment, monitoring | **PARTIAL** (CI, observability, docs **VERIFIED**; live deploy **BLOCKED**) | `.github/workflows/ci.yml` configured with MongoDB 7 service; `GET /api/health`, `GET /api/ready`, `GET /api/docs` / OpenAPI 3.0.3 (`docs/openapi.json`), `docs/{ARCHITECTURE,TECHNICAL_DOCS,DEPLOYMENT,DEMO_SCRIPT}.md`, `render.yaml`, and `client/vercel.json` verified (`tests/phase4DocsAndOpenApi.test.js`). Live external cloud deploy (`P4-01`) remains **BLOCKED** pending Atlas/Render/Vercel credentials and owner authorization. |
 
 ## 3. Technology stack
 
 **Verified against `package.json`, `client/package.json`, `.env.example`, and source code (2026-12-13):**
 
-- Frontend: React (`^19.2.0`) + Vite (`^7.2.4`), Tailwind CSS (`^4.1.18`), Axios (`^1.13.3`).
-- Backend: Node.js + Express (`^5.2.1`).
+- Frontend: React (`^19.2.0`) + Vite (`^7.2.4`), Tailwind CSS (`^4.1.18`), Axios (`^1.13.3`), Recharts (`^3.7.0`), Framer Motion (`^12.35.2`), Lucide React (`^0.575.0`), `@fontsource/inter`.
+- Backend: Node.js + Express (`^5.2.1`), Helmet (`^8.1.0`), CORS (`^2.8.5`).
 - Database: MongoDB + Mongoose (`^9.1.5`).
 - Authentication: JWT (`jsonwebtoken ^9.0.3`) + `bcrypt ^6.0.0` (`middleware/authMiddleware.js`, `controllers/authController.js`).
-- PDF upload & parsing: `multer ^2.0.2` (`config/multer.js`), pure-JS `pdf-parse ^2.4.5` (`utils/pdfParser.js`).
-- LLM: Google Gemini Developer API via `@google/genai ^3.9.0`; `.env.example` configures `GEMINI_MODEL=gemini-3.6-flash` (unused legacy packages `@google/generative-ai`, `openai`, `node-fetch` removed in `P1-07`).
+- PDF upload & parsing: `multer ^2.0.2` (`config/multer.js`), pure-JS `pdf-parse ^2.4.5` (`utils/pdfParser.js`), plus zero-dependency PDF 1.4 export (`utils/pdfReportGenerator.js`).
+- LLM: Google Gemini Developer API via `@google/genai ^3.9.0`; `.env.example` configures `GEMINI_MODEL=gemini-3.6-flash` (unused legacy packages removed in `P1-07`).
 - Source job-role dataset: `IT_Job_Roles_Skills.csv`.
 
 Never record actual API keys, secrets, or `.env` values in this file.
 
 ## 4. Repository context
 
-**Verified Git state (2026-12-13):**
+**Verified Git state & folders (2026-12-13):**
 
-- **Active branch:** `ui-redesign...origin/ui-redesign` `[ahead 3]` (`HEAD` at `6b0bf00`; commits `a8bc0f3`, `0b85ca8`, `6b0bf00` ahead of `origin/ui-redesign` `568b4b0`; local `main` and `remotes/origin/main` also present).
-- **Working tree:** Three baseline commits (`a8bc0f3`, `0b85ca8`, `6b0bf00`) committed locally (not pushed). Remaining uncommitted items: `M PROJECT_STATE.md` (this post-commit hash record), `M client/package-lock.json`, `?? scripts/backupJobRoles.js`, `?? scripts/verifyCleanSync.js`, `?? test-gemini.mjs`, and 7 unreferenced `.agents/skills/*` directories (`banner-design`, `brand`, `design`, `design-system`, `slides`, `ui-styling`, `ui-ux-pro-max`). `git ls-files` and `git check-ignore` confirm `.env`, `uploads/`, and `backups/` remain untracked and ignored in `.gitignore` (full security/privacy audit remains **PARTIAL** / **PENDING**).
-- **Root test scripts:** `npm test` runs permanent offline unit suites (`tests/{aiFeedback,recommendJobs,roleDataQuality,scoringAndExtraction}.test.js`) and `npm run test:integration` runs real-MongoDB integration suites (`tests/{authOwnership.integration,pdfUploadSecurity,analyzeDegraded.integration}.test.js`) against isolated test DBs.
+- **Active branch:** `ui-redesign...origin/ui-redesign` (local commits `a8bc0f3`, `0b85ca8`, `6b0bf00`, `40ce019`, `5a9ac4e`, `6463bdd` + Phase 4 commit; never pushed to remote).
+- **Intentionally excluded local artifacts:** `client/package-lock.json` (pre-existing drift preserved untouched per owner instruction), legacy `scripts/backupJobRoles.js` & `scripts/verifyCleanSync.js`, 7 unreferenced `.agents/skills/*` directories, and gitignored `.env`, `uploads/`, `backups/`, `node_modules/`.
+- **Root test scripts (`node --test`):** `npm test` executes `6` permanent offline unit suites (`tests/{aiFeedback,recommendJobs,roleDataQuality,scoringAndExtraction,jdAndExplainableScore,phase4DocsAndOpenApi}.test.js`); `npm run test:integration` executes `7` real-MongoDB integration suites (`tests/{authOwnership.integration,pdfUploadSecurity,analyzeDegraded.integration,apiProtectionAndHealth,mongoOptimization,reliabilityAndConcurrency,phase3Flows.integration}.test.js`) against isolated `ai-resume-analyzer-test-*` DBs.
 
 **Verified project folders (`d:\Resume Analyzer\ai-resume-analyzer`):**
 
-- `client/` — React/Vite application (`App.jsx`, `api.js`, `pages/`, `components/`).
+- `client/` — React/Vite Dark Precision Studio SPA (`App.jsx`, `api.js`, `vercel.json`, `pages/`, `components/`).
 - `config/` — `db.js` and `multer.js`.
-- `controllers/` — `authController.js`.
+- `controllers/` — `authController.js`, `analyzeController.js`, `jobController.js`, `savedJobController.js`.
+- `services/` — `analysisService.js`, `comparisonService.js`, `jobService.js`, `savedJobService.js`.
+- `repositories/` — `jobRoleRepository.js`, `resumeRepository.js`, `savedJobRepository.js`.
 - `data/` — `skillsMap.js`.
-- `middleware/` — `authMiddleware.js`.
+- `docs/` — `ARCHITECTURE.md`, `DEMO_SCRIPT.md`, `DEPLOYMENT.md`, `ROLE_DATA_AUDIT.md`, `TECHNICAL_DOCS.md`, `openapi.json`.
+- `middleware/` — `authMiddleware.js`, `errorMiddleware.js`, `rateLimit.js`, `requestContext.js`.
 - `models/` — `JobRole.js`, `Resume.js`, `SavedJob.js`, `User.js`.
-- `routes/` — `authRoutes.js`, `jobFetcher.js`, `jobRoutes.js`, `recommendationRoutes.js` (currently empty), `savedJobs.js`.
-- `scripts/` — `importCSV.js`, `backupBeforeConsolidation.js`, `backfillResumeRoleProvenance.js`, `rollbackConsolidation.js`, `verifyConsolidatedDb.js`, plus legacy scripts (`importJobs.js`, `backupJobRoles.js`, `verifyCleanSync.js`, `convertJobs.js`).
-- `utils/` — `pdfParser.js`, `skillExtractor.js`, `skillResolver.js`, `calculateScore.js`, `jobRoleNormalizer.js`, `aiFeedback.js`, `recommendJobs.js`, `resumeSectionAnalyzer.js`.
-- `index.js` — Express app/server entry point.
-- `.agents/skills/` — installed UI skills plus custom `project-task` and `task-verification` governance skills.
+- `routes/` — `authRoutes.js`, `docsRoutes.js`, `healthRoutes.js`, `jobFetcher.js`, `jobRoutes.js`, `recommendationRoutes.js`, `resumeRoutes.js`, `savedJobs.js`.
+- `scripts/` — `importCSV.js`, `backupBeforeConsolidation.js`, `backfillResumeRoleProvenance.js`, `rollbackConsolidation.js` (`STATUS: UNTESTED`), `verifyConsolidatedDb.js`, `lintBackend.js`, `benchmarkSyncPipeline.js`, plus guarded/legacy scripts (`importJobs.js`, `convertJobs.js`, `backupJobRoles.js`, `verifyCleanSync.js`).
+- `utils/` — `pdfParser.js`, `pdfReportGenerator.js`, `skillExtractor.js`, `skillResolver.js`, `calculateScore.js`, `jdAnalyzer.js`, `jobRoleNormalizer.js`, `aiFeedback.js`, `recommendJobs.js`, `resumeSectionAnalyzer.js`, `logger.js`, `metrics.js`.
+- `index.js` — Express modular app (`createApp` factory + entrypoint) and `render.yaml`.
+- `.github/workflows/ci.yml` — Automated lint, unit/integration tests (`mongo:7`), and frontend build workflow.
+- `.agents/skills/` — workspace governance (`project-task`, `task-verification`) and UI skills.
 
 ## 5. Job catalogue and ATS scoring — current contract and verified state
 
@@ -122,36 +126,25 @@ Executed consolidation operations (2026-12-13, **VERIFIED** via migration logs a
 ## 7. AI integration state
 
 - Provider: Gemini Developer API via backend `@google/genai ^3.9.0`.
-- Configured model env var: `GEMINI_MODEL` (`.env.example` sets `gemini-3.6-flash`; untracked `test-gemini.mjs` defaults fallback to `gemini-3.8-flash`).
-- `test_gemini_migration.js` passed **7 offline tests** (config validation, `401`/`403`/`429` fast-fail + secret redaction, bounded `503` retries, incomplete JSON rejection); live Gemini test #8 was skipped (`RUN_LIVE_GEMINI=1` unset).
-- Earlier standalone smoke test (`GEMINI_OK`) and sample `generateFeedback` call remain `REPORTED`; full live `POST /api/analyze` flow with Gemini remains **PENDING**.
+- Configured model env var: `GEMINI_MODEL` (`.env.example` and `test-gemini.mjs` fallback default to `gemini-3.6-flash`).
+- Offline suite (`tests/aiFeedback.test.js`) and integration degraded-mode/concurrency suites (`tests/analyzeDegraded.integration.test.js`, `tests/reliabilityAndConcurrency.test.js`) verify `401`/`403`/`404`/`429` fast-fail + secret redaction, `25s`/`45s` `AbortController` timeouts, bounded `503`/`504` retries with jitter, and graceful partial persistence without blocking ATS scores.
+- Live Gemini E2E verification (`P1-01` HTTP walkthrough) succeeded against isolated `ai-resume-analyzer-e2e` DB (`33,941 ms`, `gemini-3.6-flash`, `aiFeedback` persisted).
 - Free Tier quotas and privacy terms remain development constraints, not production guarantees.
 
-## 8. Known issues / open risks (verified 2026-12-13)
+## 8. Remaining open risks & blockers (verified 2026-12-13)
 
-1. **Deferred Git housekeeping & separate cleanup items (`PENDING`):** Workspace and skill discovery are **VERIFIED** at `d:\Resume Analyzer\ai-resume-analyzer`. Application (`a8bc0f3`), migration (`0b85ca8`), and governance (`6b0bf00`) commits are recorded locally; intentionally excluded files remain uncommitted for separate review (`client/package-lock.json`, legacy `scripts/backupJobRoles.js` & `scripts/verifyCleanSync.js`, `test-gemini.mjs`, 7 unreferenced `.agents/skills/*` directories, plus this post-commit `PROJECT_STATE.md` update), and destructive `scripts/importJobs.js` remains deferred to a separate guard task.
-2. **End-to-end live `/api/analyze` + browser closeout (`PENDING`):** Full live PDF upload → Express → Gemini → MongoDB → UI verification after consolidation has not yet been run (`P1-01` closeout).
-3. **Authentication, ownership & route hygiene (`PARTIAL` / remaining work under `P1-02`):**
-   - `routes/jobFetcher.js` (`GET /api/jobs/real`) queries `Resume.findOne({ user: req.user })`, interpolates unsanitized `skills` into the Adzuna URL query string (`what=${skills}`), and maps `response.data.results` without response-shape checks.
-   - `controllers/authController.js` (`register`, `login`) lacks `try/catch` error handling and input/password validation.
-   - `routes/recommendationRoutes.js` is mounted at `/api/recommendations` in `index.js` as an empty router.
-   - Live multi-user MongoDB integration tests across all private routes do not yet exist (`test_api_flows.js` uses mock DB overrides).
-4. **PDF upload hardening gaps (`PARTIAL` under `P1-03`):** `validatePdfSignature` uses `.includes("%PDF-")` anywhere within the first 1024 bytes instead of strict header offset checking; `index.js` calls unawaited `fs.unlink` in `finally` and validates role existence *after* `multer` writes to disk; PDF page-count/decompression resource caps and storage isolation are missing.
-5. **Recommendation engine bug (`VERIFIED` defect, `PENDING` `P1-05`):** `utils/recommendJobs.js` uses plain `.toLowerCase().trim()` over all `role.requiredSkills` rather than shared `utils/skillResolver.js` and Option S2 rules.
-6. **AI UI failure/null UX (`VERIFIED` defect, `PARTIAL` `P1-06`):** `client/src/pages/Analyze.jsx` renders empty Summary/Strengths/Missing Skills/Career Advice cards when `aiFeedback` is `null` and ignores `result.aiError`.
-7. **Frontend ESLint & dead legacy components (`PARTIAL` `P1-07`):** Full `client/` `npm run lint` fails with **5 pre-existing errors** across `client/src/App.jsx`, `client/src/components/DashboardLayout.jsx`, `client/src/components/Results.jsx`, and `client/src/components/ResumeUpload.jsx`. `Results.jsx` references undefined `categorizeSkills`/`result` at top-level (module-load crash if imported), and neither `Results.jsx` nor `ResumeUpload.jsx` is mounted in `App.jsx`.
-8. **Dependency, script & doc debt:**
-   - `package.json` still includes unused dependencies (`@google/generative-ai`, `openai`, `node-fetch`) and placeholder `"test"` script (`echo "Error: no test specified" && exit 1`); permanent repo test runner is missing (`P2-02`).
-   - `test-gemini.mjs` specifies stale fallback `"gemini-3.8-flash"`.
-   - `README.md` stale `n8n` and legacy ATS-formula claims were corrected on 2026-12-13; full deployment, CI, and permanent-test sections remain **`PARTIAL`** (`P4-07`).
-   - Legacy scripts `scripts/importJobs.js` (unguarded `deleteMany()`), `scripts/backupJobRoles.js`, and `scripts/verifyCleanSync.js` (expecting 486 pre-consolidation roles) remain in `scripts/`.
-9. **Production readiness (`UNKNOWN` / `PENDING`):** CI/CD, production hosting, observability, restore drill (`rollbackConsolidation.js`), and concurrent load tests have not been executed.
+1. **Interactive Chrome walkthrough (`BLOCKED` — `P1-01` / `P3-04` / `P4-06`):** Live HTTP API + Gemini + MongoDB flows passed, while interactive Chrome walkthrough & live UI screenshot capture remain `BLOCKED` on host (`DevToolsActivePort` missing unless Chrome remote debugging is launched).
+2. **External cloud deployment (`BLOCKED` — `P4-01`):** Free-tier deployment templates (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`) are prepared and verified; live cloud deploy awaits MongoDB Atlas M0 provisioning, Render/Vercel credentials, and owner authorization.
+3. **CSV generic-skill roles (`NEEDS_REVIEW` transparent data debt):** Out of `351` consolidated CSV roles, `155` roles with zero verifiable technical requirements remain transparently flagged `NEEDS_REVIEW` until curated (`docs/ROLE_DATA_AUDIT.md`).
+4. **Single-instance in-memory rate limits (`ADR-013`):** Sliding-window counters in `middleware/rateLimit.js` work for single-instance deployment; horizontal multi-instance scaling will require moving counters to Redis.
+5. **Untested database rollback script (`PENDING` restore drill):** `scripts/rollbackConsolidation.js` retains its `STATUS: UNTESTED` header warning and must not run on live MongoDB without disposable-DB verification and explicit approval.
+6. **Excluded pre-existing workspace items (`PENDING` review):** `client/package-lock.json` pre-existing drift, legacy `scripts/backupJobRoles.js` & `scripts/verifyCleanSync.js`, and 7 unreferenced `.agents/skills/*` directories remain uncommitted per owner instruction.
 
 ## 9. Current development position
 
-- **Current roadmap:** Phases 1, 2, and 3 implementation and automated verification complete (with `P1-01` / UI interactive Chrome walkthrough `BLOCKED` on host `DevToolsActivePort`); advancing to **Phase 4 — Make it interview-ready (`P4-01`–`P4-07`)**.
-- **Phase 3 verified outcomes:** `P3-01` (job description analysis), `P3-02` (explainable Option S2 breakdown + `ScoreBreakdownCard`), `P3-03` (synchronous latency benchmark `56 ms` avg local / `ADR-015`), `P3-04` (responsive Dark Precision Studio UI across auth, layout, dashboard, analyze, jobs, and history; ESLint `0` errors + Vite build passing), `P3-05` (in-memory PDF 1.4 export `/api/resumes/:id/report`), `P3-06` (explainable `matchReason` + role/skill/status/minScore/experience/location recommendation filters + Saved Jobs tab), and `P3-07` (`GET /api/resumes/compare` history comparison without recalculating legacy scores) all **VERIFIED**.
-- **Next planned task:** Execute **Phase 4 (`P4-01`–`P4-07`)** — zero-cost deployment configuration (`P4-01`, live publish `BLOCKED` pending external provider/billing authorization), `docs/ARCHITECTURE.md` (`P4-02`), OpenAPI/Swagger (`P4-03`), `docs/TECHNICAL_DOCS.md` (`P4-04`), `DECISIONS.md` (`P4-05`), `docs/DEMO_SCRIPT.md` (`P4-06`), and final `README.md` (`P4-07`).
+- **Current roadmap:** Phases 1, 2, 3, and offline/documentation Phase 4 deliverables complete across `25/28` automated/documented verification scopes; `P1-01` interactive Chrome walkthrough and `P4-01` live cloud deployment remain `BLOCKED` pending external host/cloud setup, and `P4-06` live video recording remains `PARTIAL` (script complete).
+- **Phase 4 verified outcomes:** `P4-01` templates/runbook **VERIFIED** (live publish **BLOCKED**), `P4-02` `docs/ARCHITECTURE.md` **VERIFIED**, `P4-03` `docs/openapi.json` + `/api/docs` **VERIFIED**, `P4-04` `docs/TECHNICAL_DOCS.md` **VERIFIED**, `P4-05` `DECISIONS.md` (`ADR-001`–`ADR-017`) **VERIFIED**, `P4-06` `docs/DEMO_SCRIPT.md` **PARTIAL** (awaiting browser capture), and `P4-07` `README.md` **VERIFIED**.
+- **Next planned actions for user review:** Review the complete local commits on `ui-redesign`, capture live Chrome UI walkthrough screenshots/video (`chrome://inspect/#remote-debugging`), authorize Atlas/Render/Vercel credentials to unblock `P4-01` live deployment, and push reviewed commits when ready.
 
 ## 10. Change log & update format
 
@@ -179,6 +172,12 @@ Executed consolidation operations (2026-12-13, **VERIFIED** via migration logs a
 - **Changed files (Phase 3):** `models/Resume.js`, `utils/{calculateScore,jdAnalyzer,pdfReportGenerator,recommendJobs}.js`, `services/{analysisService,comparisonService}.js`, `controllers/{analyzeController,jobController}.js`, `routes/resumeRoutes.js`, `scripts/benchmarkSyncPipeline.js`, `tests/{jdAndExplainableScore.test.js,phase3Flows.integration.test.js}`, `package.json`, and `client/` (`index.html`, `src/index.css`, `src/main.jsx`, `src/App.jsx`, `src/components/{DashboardLayout,HeroBackground,JobCard,ResumeHistoryTable,ScoreBreakdownCard,ScoreTrendChart}.jsx`, `src/pages/{Analyze,DashboardHome,History,Jobs,Login,Register}.jsx`), plus `DECISIONS.md`, `ROADMAP.md`, and `PROJECT_STATE.md`.
 - **Database operations:** Zero writes to live owner `ai-resume-analyzer` DB; benchmark and integration tests ran strictly against isolated `ai-resume-analyzer-bench` and `ai-resume-analyzer-test-*` DBs.
 - **Commands/checks (Phase 3):** `npm run lint` (`65/65` passed), `npm test` (`12/12` passed), `npm run test:integration` (`8/8` passed), `node scripts/verifyConsolidatedDb.js` (passed, `351` roles / `99` resumes / `5` users / `10` savedJobs intact), `npm --prefix client run lint` (`0` errors), `npm --prefix client run build` (passed `25.00s`, `2803` modules).
-- **Next task:** Execute Phase 4 (`P4-01`–`P4-07`).
+
+### 2026-12-13 — Phase 4 Documentation, OpenAPI & Deployment Config Checkpoint
+- **Status:** `VERIFIED` (`P4-02`, `P4-03`, `P4-04`, `P4-05`, `P4-07` `VERIFIED`; `P4-06` `PARTIAL` awaiting video capture; `P4-01` templates `VERIFIED`, live cloud publish `BLOCKED`)
+- **Changed files (Phase 4):** `.env.example`, `render.yaml`, `client/vercel.json`, `index.js`, `package.json`, `routes/docsRoutes.js`, `docs/{ARCHITECTURE.md,DEMO_SCRIPT.md,DEPLOYMENT.md,TECHNICAL_DOCS.md,openapi.json}`, `tests/phase4DocsAndOpenApi.test.js`, `README.md`, `DECISIONS.md`, `ROADMAP.md`, `PROJECT_STATE.md`.
+- **Database operations:** Zero writes to live owner `ai-resume-analyzer` DB; read-only verification intact (`351` roles / `99` resumes / `5` users / `10` savedJobs).
+- **Commands/checks (Phase 4):** `npm run lint` (`67/67` passed), `npm test` (`14/14` passed), `npm run test:integration` (`8/8` passed), `node scripts/verifyConsolidatedDb.js` (passed), `npm --prefix client run lint` (`0` errors), `npm --prefix client run build` (`12.08s`, `2803` modules).
+- **Next task:** Owner review, interactive Chrome browser closeout (`P1-01` / `P4-06`), and optional cloud account setup (`P4-01`).
 
 After future approved tasks, append dated entries recording: date/task ID, status (`VERIFIED`, `PARTIAL`, `REPORTED`, `PENDING`, `BLOCKED`, `UNKNOWN`), changed files, DB operations, commands/tests with exact results, manual checks remaining, new issues, and next task.

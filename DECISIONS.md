@@ -113,10 +113,17 @@
 - **Decision:** Implement `utils/jdAnalyzer.js` over the shared canonical `skillResolver` (strictly distinguishing required vs preferred skills without inventing absent requirements) and implement `utils/pdfReportGenerator.js` as a zero-dependency multi-page PDF 1.4 buffer generator streamed on demand by owner-scoped `GET /api/resumes/:id/report` (`Content-Disposition: attachment`).
 - **Consequences:** Zero orphaned report temp files on disk (pure in-memory `Buffer` streamed directly after ownership verification), zero native binary dependencies, and strict consistency between JD evaluation, Option S2 role evaluation, and recommendations.
 
+## ADR-017 — Zero-dependency OpenAPI 3.0.3 endpoint and free-tier static+API split deployment
+
+- **Status:** ACCEPTED for documentation & deployment configuration (`P4-01`, `P4-03`, `P4-05`); live external deploy **BLOCKED** pending cloud provider/billing authorization
+- **Context:** Providing live API documentation and deployment configuration must avoid unnecessary heavy packages, external CDN script CSP risks under `helmet()`, and paid hosting tiers (`Part 9`).
+- **Decision:** Maintain canonical schema in `docs/openapi.json` served via `routes/docsRoutes.js` (`GET /api/docs/openapi.json` and zero-CDN semantic HTML `GET /api/docs`), and prepare split free-tier deployment templates (`render.yaml` for Express backend with ephemeral temp cleanup + health check, `client/vercel.json` for Vite SPA rewrites, and `docs/DEPLOYMENT.md` for MongoDB Atlas M0 + CORS configuration).
+- **Consequences:** OpenAPI specification stays validated by automated unit tests (`tests/phase4DocsAndOpenApi.test.js`), works completely offline/under strict CSP, and incurs zero external cost while live publishing awaits explicit cloud credentials.
+
 ## Open decisions
 
 1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate free-tier limitations, provider data-use terms, quotas, reliability and cost before production.
 2. **Actual job-description evaluation model:** ACCEPTED (`ADR-016`, `utils/jdAnalyzer.js`, `P3-01`).
 3. **Background processing:** DECIDED — keep synchronous bounded pipeline until live multi-tenant load requires Redis/BullMQ (`ADR-015`, `P3-03`).
-4. **Production hosting and storage:** OPEN pending deployment requirements and external cloud provider/billing authorization (`P4-01`).
+4. **Production hosting and storage:** TEMPLATES PREPARED (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`); LIVE PUBLISH BLOCKED pending explicit owner cloud account provisioning & authorization (`P4-01`).
 5. **Data-review policy for generic CSV requirements:** OPEN beyond Phase 1 Priority audit (`docs/ROLE_DATA_AUDIT.md`). Do not invent missing skills; record provenance for any approved enrichment.

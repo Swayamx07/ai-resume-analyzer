@@ -1,0 +1,600 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "AI Resume Analyzer & Job Match API",
+    "version": "1.0.0",
+    "description": "Modular MERN backend providing deterministic Option S2 ATS scoring, canonical skill normalization, consolidated job-role matching, custom job-description evaluation, isolated PDF upload processing, in-memory PDF report generation, historical resume comparison, and bounded Gemini qualitative coaching."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "Local Express development server"
+    },
+    {
+      "url": "/",
+      "description": "Current origin"
+    }
+  ],
+  "tags": [
+    { "name": "Health & Docs", "description": "Liveness, readiness, and OpenAPI specification endpoints" },
+    { "name": "Auth", "description": "User registration and JWT login (rate-limited)" },
+    { "name": "Job Roles", "description": "Consolidated 351-role catalogue derived from IT_Job_Roles_Skills.csv" },
+    { "name": "Analysis & Resumes", "description": "PDF upload analysis, JD evaluation, history pagination, PDF export, and version comparison" },
+    { "name": "Recommendations & Saved Jobs", "description": "Explainable skill-based role recommendations, live Adzuna feed, and bookmarked listings" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": { "type": "string", "example": "Authentication required" },
+          "code": { "type": "string", "example": "NOT_FOUND" },
+          "requestId": { "type": "string", "example": "c1f8a92b-77e4-49d0-9b42-9c83fd112200" }
+        }
+      },
+      "UserPublic": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "67c100000000000000000001" },
+          "name": { "type": "string", "example": "Alex Rivera" },
+          "email": { "type": "string", "format": "email", "example": "alex@example.com" }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["name", "email", "password"],
+        "properties": {
+          "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+          "email": { "type": "string", "format": "email", "maxLength": 254 },
+          "password": { "type": "string", "minLength": 8, "maxLength": 128 }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "properties": {
+          "token": { "type": "string", "description": "7-day HMAC-SHA256 JWT token" },
+          "user": { "$ref": "#/components/schemas/UserPublic" }
+        }
+      },
+      "JobRoleSummary": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "roleKey": { "type": "string", "example": "full-stack-developer" },
+          "title": { "type": "string", "example": "Full Stack Developer" },
+          "displayTitle": { "type": "string", "example": "Full Stack Developer" },
+          "sourceRows": { "type": "array", "items": { "type": "integer" }, "example": [101, 275] },
+          "skillCount": { "type": "integer", "example": 15 },
+          "verifiableSkillCount": { "type": "integer", "example": 12 },
+          "unverifiableCount": { "type": "integer", "example": 3 },
+          "needsDataReview": { "type": "boolean" },
+          "canReliablyEvaluate": { "type": "boolean" }
+        }
+      },
+      "JobRoleDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/JobRoleSummary" },
+          {
+            "type": "object",
+            "properties": {
+              "normalizedTitle": { "type": "string" },
+              "sourceTitles": { "type": "array", "items": { "type": "string" } },
+              "sourceDescriptions": { "type": "array", "items": { "type": "string" } },
+              "requiredSkills": { "type": "array", "items": { "type": "string" } },
+              "mergedRequiredSkills": { "type": "array", "items": { "type": "string" } },
+              "optionalSkills": { "type": "array", "items": { "type": "string" } },
+              "certifications": { "type": "array", "items": { "type": "string" } },
+              "unverifiableRequirements": { "type": "array", "items": { "type": "string" } },
+              "description": { "type": "string" },
+              "level": { "type": "string" },
+              "salaryRange": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "AiFeedback": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "summary": { "type": "string" },
+          "strengths": { "type": "array", "items": { "type": "string" } },
+          "missingSkills": { "type": "array", "items": { "type": "string" } },
+          "suggestions": { "type": "array", "items": { "type": "string" } },
+          "careerAdvice": { "type": "string" }
+        }
+      },
+      "RecommendationItem": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "roleId": { "type": "string" },
+          "role": { "type": "string" },
+          "title": { "type": "string" },
+          "roleKey": { "type": "string" },
+          "roleSourceRows": { "type": "array", "items": { "type": "integer" } },
+          "matchPercentage": { "type": "integer", "nullable": true },
+          "scoreDisplay": { "type": "string" },
+          "evaluationStatus": { "type": "string", "enum": ["COMPLETE_EVALUATION", "PARTIAL_EVALUATION", "NEEDS_REVIEW"] },
+          "verifiableSkillCount": { "type": "integer" },
+          "matchedVerifiableCount": { "type": "integer" },
+          "unverifiableCount": { "type": "integer" },
+          "needsDataReview": { "type": "boolean" },
+          "matchReason": { "type": "string" },
+          "matchedSkills": { "type": "array", "items": { "type": "string" } },
+          "missingSkills": { "type": "array", "items": { "type": "string" } },
+          "description": { "type": "string" },
+          "level": { "type": "string" },
+          "salaryRange": { "type": "string" }
+        }
+      },
+      "ResumeAnalysisResponse": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "analysisMode": { "type": "string", "enum": ["role_template", "job_description"] },
+          "role": { "type": "string" },
+          "roleId": { "type": "string", "nullable": true },
+          "roleKey": { "type": "string", "nullable": true },
+          "roleSourceRows": { "type": "array", "items": { "type": "integer" } },
+          "roleResolutionMethod": { "type": "string" },
+          "legacyRoleInferred": { "type": "boolean" },
+          "targetDescription": { "type": "string", "nullable": true },
+          "jdExtractionVersion": { "type": "string", "nullable": true },
+          "jdDetails": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "requiredSkills": { "type": "array", "items": { "type": "string" } },
+              "preferredSkills": { "type": "array", "items": { "type": "string" } },
+              "experienceRequirements": { "type": "array", "items": { "type": "string" } },
+              "educationRequirements": { "type": "array", "items": { "type": "string" } },
+              "importantKeywords": { "type": "array", "items": { "type": "string" } },
+              "unverifiableRequirements": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "matchScore": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 100 },
+          "scoreDisplay": { "type": "string" },
+          "evaluationStatus": { "type": "string", "enum": ["COMPLETE_EVALUATION", "PARTIAL_EVALUATION", "NEEDS_REVIEW"] },
+          "verifiableSkillCount": { "type": "integer" },
+          "matchedVerifiableCount": { "type": "integer" },
+          "totalRequirementsCount": { "type": "integer" },
+          "unverifiableCount": { "type": "integer" },
+          "needsDataReview": { "type": "boolean" },
+          "canReliablyEvaluate": { "type": "boolean" },
+          "unverifiableRequirements": { "type": "array", "items": { "type": "string" } },
+          "matchedSkills": { "type": "array", "items": { "type": "string" } },
+          "missingSkills": { "type": "array", "items": { "type": "string" } },
+          "matchedOptionalSkills": { "type": "array", "items": { "type": "string" } },
+          "missingOptionalSkills": { "type": "array", "items": { "type": "string" } },
+          "detectedSkills": { "type": "array", "items": { "type": "string" } },
+          "certifications": { "type": "array", "items": { "type": "string" } },
+          "scoreFormulaExplanation": { "type": "string" },
+          "scoreBreakdown": { "type": "object" },
+          "aiFeedback": { "$ref": "#/components/schemas/AiFeedback" },
+          "aiError": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "code": { "type": "string" },
+              "status": { "type": "integer" },
+              "message": { "type": "string" }
+            }
+          },
+          "structureScore": { "type": "integer" },
+          "sectionDetails": { "type": "object" },
+          "recommendedJobs": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/RecommendationItem" }
+          }
+        }
+      },
+      "ResumeComparison": {
+        "type": "object",
+        "properties": {
+          "base": { "type": "object" },
+          "target": { "type": "object" },
+          "sameTargetRole": { "type": "boolean" },
+          "scoreDelta": { "type": "integer", "nullable": true },
+          "structureDelta": { "type": "integer", "nullable": true },
+          "newlyAcquiredSkills": { "type": "array", "items": { "type": "string" } },
+          "removedSkills": { "type": "array", "items": { "type": "string" } },
+          "resolvedMissingSkills": { "type": "array", "items": { "type": "string" } },
+          "remainingMissingSkills": { "type": "array", "items": { "type": "string" } },
+          "historicalPreservationNotice": { "type": "string" }
+        }
+      },
+      "SavedJob": {
+        "type": "object",
+        "properties": {
+          "_id": { "type": "string" },
+          "user": { "type": "string" },
+          "title": { "type": "string" },
+          "company": { "type": "string" },
+          "location": { "type": "string" },
+          "link": { "type": "string", "format": "uri" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "tags": ["Health & Docs"],
+        "summary": "Process liveness check",
+        "responses": {
+          "200": {
+            "description": "Service process is alive",
+            "content": {
+              "application/json": {
+                "example": { "status": "ok", "service": "ai-resume-analyzer-api", "uptimeSeconds": 120, "timestamp": "2026-12-13T10:00:00.000Z" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ready": {
+      "get": {
+        "tags": ["Health & Docs"],
+        "summary": "Database readiness & operational metrics check",
+        "responses": {
+          "200": { "description": "MongoDB connected and responsive to ping" },
+          "503": { "description": "MongoDB disconnected or ping failed" }
+        }
+      }
+    },
+    "/api/docs/openapi.json": {
+      "get": {
+        "tags": ["Health & Docs"],
+        "summary": "OpenAPI 3.0.3 JSON specification",
+        "responses": {
+          "200": { "description": "OpenAPI JSON document" }
+        }
+      }
+    },
+    "/api/docs": {
+      "get": {
+        "tags": ["Health & Docs"],
+        "summary": "Human-readable HTML API documentation",
+        "responses": {
+          "200": { "description": "Interactive semantic HTML documentation page" }
+        }
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Register a new user account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "User created" },
+          "400": { "description": "Validation error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "409": { "description": "Email already registered" },
+          "429": { "description": "Auth rate limit exceeded" }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Authenticate with email and password to receive a 7-day JWT",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "JWT and user payload", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } } } },
+          "400": { "description": "Missing or malformed credentials" },
+          "401": { "description": "Invalid credentials" },
+          "429": { "description": "Auth rate limit exceeded" }
+        }
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "tags": ["Job Roles"],
+        "summary": "List consolidated job roles",
+        "responses": {
+          "200": {
+            "description": "Array of consolidated roles",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/JobRoleSummary" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/by-key/{roleKey}": {
+      "get": {
+        "tags": ["Job Roles"],
+        "summary": "Fetch full consolidated job role metadata by normalized roleKey",
+        "parameters": [
+          { "name": "roleKey", "in": "path", "required": true, "schema": { "type": "string", "example": "full-stack-developer" } }
+        ],
+        "responses": {
+          "200": { "description": "Consolidated role document", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JobRoleDetail" } } } },
+          "400": { "description": "Invalid role key" },
+          "404": { "description": "Role not found" }
+        }
+      }
+    },
+    "/api/analyze": {
+      "post": {
+        "tags": ["Analysis & Resumes"],
+        "summary": "Upload a PDF resume and evaluate against either a consolidated JobRole or a custom Job Description",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["resume"],
+                "properties": {
+                  "resume": { "type": "string", "format": "binary", "description": "PDF file <= 5MB and <= 20 pages beginning with %PDF-x.y" },
+                  "analysisMode": { "type": "string", "enum": ["role_template", "job_description"], "default": "role_template" },
+                  "role": { "type": "string", "description": "Role display title (or custom title in job_description mode)" },
+                  "roleId": { "type": "string", "description": "Consolidated JobRole MongoDB ObjectId" },
+                  "roleKey": { "type": "string", "description": "Normalized role key (e.g. full-stack-developer)" },
+                  "jobDescription": { "type": "string", "description": "Required when analysisMode is job_description (20 to 15000 chars)" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deterministic ATS breakdown + AI qualitative feedback (or degraded aiError notice if Gemini failed)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResumeAnalysisResponse" }
+              }
+            }
+          },
+          "400": { "description": "Invalid PDF, page limit exceeded, missing role, or invalid JD" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Selected role not found" },
+          "413": { "description": "PDF exceeds 5MB limit" },
+          "429": { "description": "Analysis rate limit exceeded" }
+        }
+      }
+    },
+    "/api/resumes": {
+      "get": {
+        "tags": ["Analysis & Resumes"],
+        "summary": "List authenticated user's saved resume analyses (supports optional pagination)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "summary", "in": "query", "schema": { "type": "boolean" } }
+        ],
+        "responses": {
+          "200": { "description": "Array of Resume records (or paginated object when ?page= is passed)" },
+          "400": { "description": "Invalid pagination parameter" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/resumes/compare": {
+      "get": {
+        "tags": ["Analysis & Resumes"],
+        "summary": "Compare two historical analyses owned by the authenticated user without mutating scores",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "baseId", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "targetId", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Comparison diff", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResumeComparison" } } } },
+          "400": { "description": "Invalid or missing baseId/targetId" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "One or both resumes not found for current user" }
+        }
+      }
+    },
+    "/api/resumes/{id}": {
+      "get": {
+        "tags": ["Analysis & Resumes"],
+        "summary": "Fetch a single user-owned resume analysis by ID",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Owned resume record" },
+          "400": { "description": "Invalid ID format" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Not found or owned by another user" }
+        }
+      }
+    },
+    "/api/resumes/{id}/report": {
+      "get": {
+        "tags": ["Analysis & Resumes"],
+        "summary": "Download an explainable PDF report for a user-owned resume analysis",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Multi-page PDF 1.4 report stream",
+            "content": { "application/pdf": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "400": { "description": "Invalid ID format" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Not found or owned by another user" }
+        }
+      }
+    },
+    "/api/jobs/recommend": {
+      "get": {
+        "tags": ["Recommendations & Saved Jobs"],
+        "summary": "Recommend consolidated roles matching the user's latest resume",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 6 } },
+          { "name": "role", "in": "query", "schema": { "type": "string" } },
+          { "name": "skill", "in": "query", "schema": { "type": "string" } },
+          { "name": "minScore", "in": "query", "schema": { "type": "number", "minimum": 0, "maximum": 100 } },
+          { "name": "evaluationStatus", "in": "query", "schema": { "type": "string", "enum": ["COMPLETE_EVALUATION", "PARTIAL_EVALUATION"] } },
+          { "name": "experience", "in": "query", "schema": { "type": "string" } },
+          { "name": "location", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Filtered list of explainable role recommendations",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/RecommendationItem" } }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/recommendations": {
+      "get": {
+        "tags": ["Recommendations & Saved Jobs"],
+        "summary": "Alias of /api/jobs/recommend supporting identical query filters",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Filtered list of explainable role recommendations" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/jobs/real": {
+      "get": {
+        "tags": ["Recommendations & Saved Jobs"],
+        "summary": "Fetch live Adzuna India openings derived from the user's latest resume skills",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Live job array ({ jobs })" },
+          "401": { "description": "Unauthorized" },
+          "502": { "description": "External Adzuna API error" },
+          "503": { "description": "Adzuna credentials not configured" }
+        }
+      }
+    },
+    "/api/saved-jobs": {
+      "post": {
+        "tags": ["Recommendations & Saved Jobs"],
+        "summary": "Bookmark a job listing for the authenticated user",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["title", "link"],
+                "properties": {
+                  "title": { "type": "string" },
+                  "company": { "type": "string" },
+                  "location": { "type": "string" },
+                  "link": { "type": "string", "format": "uri", "description": "Must be http or https URL" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Already saved / created outcome" },
+          "201": { "description": "Saved job created" },
+          "400": { "description": "Validation error or invalid http/https link" },
+          "401": { "description": "Unauthorized" }
+        }
+      },
+      "get": {
+        "tags": ["Recommendations & Saved Jobs"],
+        "summary": "List saved jobs owned by the authenticated user",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of saved jobs (or paginated payload)",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SavedJob" } } } }
+          },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/saved-jobs/{id}": {
+      "delete": {
+        "tags": ["Recommendations & Saved Jobs"],
+        "summary": "Delete a saved job owned by the authenticated user",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Saved job deleted" },
+          "400": { "description": "Invalid ObjectId" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Saved job not found or belongs to another user" }
+        }
+      }
+    },
+    "/api/protected": {
+      "get": {
+        "tags": ["Auth"],
+        "summary": "Verify Bearer token validity",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Token valid" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/test": {
+      "get": {
+        "tags": ["Health & Docs"],
+        "summary": "Legacy backend smoke string endpoint",
+        "responses": { "200": { "description": "Returns TEST WORKING" } }
+      }
+    },
+    "/api/test-analyze": {
+      "get": {
+        "tags": ["Health & Docs"],
+        "summary": "Legacy analyze health string endpoint",
+        "responses": { "200": { "description": "Returns route active string" } }
+      }
+    }
+  }
+}

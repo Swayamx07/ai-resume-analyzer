@@ -14,6 +14,7 @@ const recommendationRoutes = require("./routes/recommendationRoutes");
 const jobFetcher = require("./routes/jobFetcher");
 const savedJobsRoutes = require("./routes/savedJobs");
 const healthRoutes = require("./routes/healthRoutes");
+const docsRoutes = require("./routes/docsRoutes");
 const createResumeRouter = require("./routes/resumeRoutes");
 
 function resolveAllowedOrigins() {
@@ -70,6 +71,7 @@ function createApp(options = {}) {
 
     app.use("/api", apiLimiter);
     app.use("/api", healthRoutes);
+    app.use("/api/docs", docsRoutes);
     app.use("/api/auth", authLimiter, authRoutes);
     app.use("/api/saved-jobs", savedJobsRoutes);
     app.use("/api/jobs", jobRoutes);

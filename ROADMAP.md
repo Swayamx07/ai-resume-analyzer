@@ -66,25 +66,20 @@ Roadmap tasks use workflow statuses qualified by `AGENTS.md` §2 evidence levels
 
 | ID | Task | Status | Acceptance criteria |
 |---|---|---|---|
-| P4-01 | Deploy complete application | `NOT_STARTED` | Production frontend/backend, secure configuration, HTTPS, managed database, deployment and rollback instructions. |
-| P4-02 | Create architecture diagram | `NOT_STARTED` | Diagram matches actual deployed architecture, boundaries, data stores and async flows. |
-| P4-03 | Write API documentation with Swagger/OpenAPI | `NOT_STARTED` | Auth, request/response schemas, errors and example flows documented and kept current. |
-| P4-04 | Document database design and API flows | `NOT_STARTED` | ER/model overview, indexes, ownership model, upload and analysis sequence documented. |
-| P4-05 | Document technical decisions and trade-offs | `PARTIAL` | `DECISIONS.md` records accepted decisions (`ADR-001` through `ADR-010`) with context, alternatives, consequences and dates. |
-| P4-06 | Create demonstration video | `NOT_STARTED` | Short walkthrough uses synthetic/anonymized data; demonstrates a complete user journey and known limitations. |
-| P4-07 | Write detailed project README | `PARTIAL` | Stale `n8n` and legacy ATS-formula sections updated (2026-12-13) to match Option S2, `@google/genai`, consolidated `scripts/`, and live routes; remaining deployment, CI, and permanent test-suite docs remain `PENDING` until Phases 2–4. |
+| P4-01 | Deploy complete application | `BLOCKED` | **PARTIAL / BLOCKED** (2026-12-13): Free-tier deployment templates (`render.yaml`, `client/vercel.json`, `.env.example` `CORS_ORIGIN`), health probes (`/api/health`, `/api/ready`), and runbook + rollback instructions (`docs/DEPLOYMENT.md`) are **VERIFIED** (`tests/phase4DocsAndOpenApi.test.js`). Live external cloud publish is **BLOCKED** awaiting MongoDB Atlas M0 setup, Render/Vercel provider credentials, and explicit owner authorization (zero external spend/accounts created). |
+| P4-02 | Create architecture diagram | `VERIFIED` | **VERIFIED** (2026-12-13): `docs/ARCHITECTURE.md` documents the verified modular monolith trust boundaries, `/api/analyze` sequence diagram (including immediate pre-LLM PDF unlink & degraded fallback), and synchronous benchmark rationale (`ADR-015`). |
+| P4-03 | Write API documentation with Swagger/OpenAPI | `VERIFIED` | **VERIFIED** (2026-12-13): Complete OpenAPI 3.0.3 spec in `docs/openapi.json` served dynamically at `GET /api/docs/openapi.json` and `GET /api/docs` (`routes/docsRoutes.js`), covering auth, errors, parameters, and schemas for all live endpoints (`tests/phase4DocsAndOpenApi.test.js`). |
+| P4-04 | Document database design and API flows | `VERIFIED` | **VERIFIED** (2026-12-13): `docs/TECHNICAL_DOCS.md` documents collections, compound `IXSCAN` indexes, BOLA/IDOR ownership model, PDF upload/unlink lifecycle, Option S2/JD/recommendation formulas, Gemini retry/degradation handling, structured logging, and CI. |
+| P4-05 | Document technical decisions and trade-offs | `VERIFIED` | **VERIFIED** (2026-12-13): `DECISIONS.md` records `ADR-001` through `ADR-017` covering Option S2, catalogue consolidation, isolated `os.tmpdir()` uploads, `node:test`, modular monolith + API protection, `IXSCAN` indexes, synchronous vs BullMQ benchmark (`ADR-015`), pure-JS PDF export (`ADR-016`), and OpenAPI/split deployment (`ADR-017`). |
+| P4-06 | Create demonstration video | `PARTIAL` | **PARTIAL** (2026-12-13): Complete synthetic walkthrough script prepared in `docs/DEMO_SCRIPT.md` covering registration through history comparison and honest limitations. Live Chrome UI recording awaits host `DevToolsActivePort` / manual browser launch alongside `P1-01`. |
+| P4-07 | Write detailed project README | `VERIFIED` | **VERIFIED** (2026-12-13): `README.md` documents project overview, verified Phase 1–4 features, stack versions, architecture, local setup, env vars (`CORS_ORIGIN`, `UPLOAD_TEMP_DIR`, `VITE_API_URL`), OpenAPI docs, `node --test` / integration / lint / build commands, GitHub CI, deployment runbook, and honest limitations (noting pending browser screenshots). |
 
-## Work order and dependencies
+## Work order and status summary
 
-1. **Governance & Git readiness (workspace/skills `VERIFIED`; Git staging `PENDING`):** Active workspace `d:\Resume Analyzer\ai-resume-analyzer`, `AGENTS.md` (`PARTIAL` evidence label added), and custom skills (`project-task`, `task-verification`) are **VERIFIED**; review and execute the separated Git staging plan (application code + required untracked helpers, migration scripts, governance docs) before committing.
-2. Close `P1-01` (`IN_REVIEW`) only after passing the full live end-to-end browser PDF upload → `/api/analyze` → live Gemini → MongoDB test; do not rerun the database migration unnecessarily.
-3. `P1-02` authorization audit/fix (`PARTIAL` → `VERIFIED` across all private routes + synthetic multi-user tests).
-4. `P1-03` upload security completion (`PARTIAL` → `VERIFIED` strict signature/limits/cleanup/isolation).
-5. `P1-04` role data review for priority roles.
-6. `P1-05` recommendation normalization (`utils/recommendJobs.js`).
-7. `P1-06` Gemini user-facing error/loading UX & live flow verification.
-8. `P1-07` lint cleanup & unused/broken component removal.
-9. Then Phase 2, Phase 3, and Phase 4 in order, adjusting dependencies based on actual findings.
+1. **Phase 1 (`P1-01`–`P1-07`):** `P1-02`–`P1-07` `VERIFIED` (`40ce019`); `P1-01` HTTP/MongoDB/Gemini E2E `VERIFIED`, interactive Chrome walkthrough `BLOCKED` on host `DevToolsActivePort` (`IN_REVIEW`).
+2. **Phase 2 (`P2-01`–`P2-07`):** `P2-01`–`P2-07` `VERIFIED` (`5a9ac4e`).
+3. **Phase 3 (`P3-01`–`P3-07`):** `P3-01`–`P3-07` `VERIFIED` (`6463bdd`; UI browser capture inherits host Chrome `DevToolsActivePort` blocker).
+4. **Phase 4 (`P4-01`–`P4-07`):** `P4-02`, `P4-03`, `P4-04`, `P4-05`, `P4-07` `VERIFIED`; `P4-01` live cloud publish `BLOCKED` on provider credentials/authorization (templates/runbook `VERIFIED`); `P4-06` demo script `VERIFIED`, video recording `PARTIAL` awaiting browser capture.
 
 ## Task completion policy
 

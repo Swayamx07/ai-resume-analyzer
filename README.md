@@ -1,213 +1,200 @@
 # AI Resume Analyzer & Job Match Platform
 
-A MERN-stack resume analysis platform that extracts skills from PDF resumes, evaluates candidate coverage against a consolidated IT job-role catalogue using deterministic Option S2 ATS scoring, generates qualitative feedback via the Google Gemini API (`@google/genai`), stores per-user analysis history in MongoDB, and surfaces role-based and Adzuna job recommendations.
+A production-hardened MERN application that parses PDF resumes inside isolated temporary storage, extracts and normalizes candidate skills, computes deterministic **Option S2** ATS scores against a consolidated **351-role catalogue** or **custom job descriptions**, generates structured qualitative coaching via **Google Gemini** (`@google/genai`), exports in-memory **PDF analysis reports**, tracks **immutable analysis history**, and surfaces filtered role and Adzuna job recommendations.
 
 ---
 
-## Overview
+## Project Overview
 
-This platform models deterministic technical skill screening paired with structured LLM feedback:
+Built to pair explainable backend scoring with resilient AI feedback:
 
-- Upload PDF resumes (`5 MB` max via Multer, parsed with pure-JS `pdf-parse`).
-- Select a consolidated IT job role sourced from `IT_Job_Roles_Skills.csv` (`351` unique roles from `493` CSV rows).
-- Extract candidate skills (`utils/skillExtractor.js`) and resolve canonical aliases (`utils/skillResolver.js`).
-- Compute deterministic, explainable skill-match scores (`utils/calculateScore.js`, Option S2).
-- Generate structured qualitative feedback via backend Google Gemini integration (`utils/aiFeedback.js`).
-- Save user-owned analysis history, score trends, and bookmarked jobs in MongoDB.
+- **Deterministic ATS Core (`ADR-001`, `ADR-006`):** Numerical match scores are computed strictly by backend code (`utils/calculateScore.js`, `utils/skillResolver.js`). Gemini explains results qualitatively and cannot invent or alter scores.
+- **Consolidated Catalogue (`ADR-004`):** `493` rows from `IT_Job_Roles_Skills.csv` consolidate idempotently into `351` unique `roleKey` `JobRole` records preserving `sourceRows` provenance while keeping distinct roles/seniorities separate.
+- **Honest Evaluation Status (`Option S2`):** Roles with zero concrete verifiable technical skills return `NEEDS_REVIEW` (`"Requirements need review"`, `matchScore: null`) rather than misleading percentages; mixed concrete + generic roles return `PARTIAL_EVALUATION` (`"<score>% (Verified skills only)"`).
+- **Two Analysis Modes:** Evaluate uploaded PDFs against any consolidated catalogue role **or** paste an exact employer job description (`utils/jdAnalyzer.js`) distinguishing required vs preferred skills without fabricating unmentioned technologies.
 
 ---
 
 ## Key Features
 
-### Authentication & Ownership Scoping
+### Authentication, Security & API Protection
+- `bcrypt` password hashing + HMAC-SHA256 JWT authentication (`controllers/authController.js`, `middleware/authMiddleware.js`).
+- Strict per-user `ObjectId` scoping across all private endpoints (`/api/analyze`, `/api/resumes*`, `/api/jobs/recommend`, `/api/recommendations`, `/api/jobs/real`, `/api/saved-jobs*`) blocking IDOR/BOLA (`404` on cross-owner access, `400` on invalid IDs).
+- `helmet()` security headers, strict production `CORS_ORIGIN` allowlist (`403 CORS_FORBIDDEN`), `256kb` payload limits (`413`), sliding-window rate limiters (`api`, `auth`, `analyze` emitting `429` + `Retry-After`), centralized `errorMiddleware`, and redacting structured JSON logging (`utils/logger.js`) with `X-Request-Id` tracing.
 
-- JWT-based authentication (`jsonwebtoken`, `bcrypt` password hashing, `Authorization: Bearer <token>`).
-- Protected API routes via `middleware/authMiddleware.js`.
-- Per-user scoping on saved jobs (`routes/savedJobs.js`), resume history (`GET /api/resumes`), and personalized job recommendations (`GET /api/jobs/recommend`).
-- *Note:* Route-by-route security hardening, auth controller validation, `routes/jobFetcher.js` fixes, upload abuse hardening, and multi-user integration tests remain active Phase 1 tasks (`P1-02`, `P1-03` in `ROADMAP.md`).
+### Hardened PDF Processing & Zero-Residue Storage
+- Isolated `os.tmpdir()/ai-resume-analyzer-uploads` storage (`config/multer.js`) using cryptographic filenames (never inside web-served paths).
+- Rejects non-PDF extensions/MIME types, null-byte or traversal filenames, files `> 5 MB` (`413`), polyglots lacking byte-0 `%PDF-x.y` headers, `> 20` pages, `> 200,000` extracted characters, blank PDFs, or parses exceeding `10s`.
+- Immediately calls `safeUnlink` after text extraction (before waiting on Gemini) and awaits cleanup in `finally`.
 
----
+### Explainable Scoring, Custom JD Parsing & PDF Export
+- **Custom Job Descriptions (`P3-01`):** `POST /api/analyze` (`analysisMode: "job_description"`) separates `Required` vs `Preferred` skills, extracts experience/education/keywords cleanly, and stores immutable vacancy provenance (`targetDescription`, `jdExtractionVersion`, `jdDetails`).
+- **Explainable Breakdown (`P3-02`):** `<ScoreBreakdownCard>` displays required vs optional skill matches, missing gaps, excluded unverifiable phrases, and the exact numerator/denominator formula (`scoreFormulaExplanation`).
+- **Downloadable PDF Reports (`P3-05`):** Owner-scoped `GET /api/resumes/:id/report` streams a zero-dependency multi-page PDF 1.4 summary generated cleanly in memory (`utils/pdfReportGenerator.js`).
 
-### Resume Processing Engine
+### Resilient Gemini AI Integration
+- `@google/genai` configured for free-tier `gemini-3.6-flash` (`utils/aiFeedback.js`) with `25s` per-attempt timeout (`AbortController`), `45s` total cap, fail-fast + secret redaction on `401`/`403`/`404`/`429`, bounded `503`/`504` retries with jitter, and schema validation.
+- If Gemini fails or is unconfigured, deterministic ATS scoring and history persistence still succeed, surfacing `aiError` so `Analyze.jsx` displays a degraded-mode banner and **Retry AI Feedback** button.
 
-- PDF upload handling via `config/multer.js` (`.pdf` extension, MIME filter, `5 MB` cap, randomized filenames).
-- Pure-JS `pdf-parse` (`PDFParse`) text extraction (`utils/pdfParser.js`) with `%PDF-` signature validation.
-- Contextual skill extraction (`utils/skillExtractor.js`, `data/skillsMap.js`) and alias normalization (`utils/skillResolver.js`, e.g., `NodeJS` -> `Node.js`, `HTML5` -> `HTML`) without conflating distinct technologies.
-- Rule-based resume section completeness check (`utils/resumeSectionAnalyzer.js`).
-
----
-
-### Deterministic ATS Match Scoring (Option S2)
-
-Scores are computed strictly in deterministic backend code (`utils/calculateScore.js`). Gemini never computes or overrides numeric scores.
-
-**Option S2 Rules:**
-
-- Evaluates verified skill coverage strictly over concrete, verifiable requirements (`verifiableSkillCount`):
-  ```text
-  Match Score = round( (Matched Verifiable Skills / Verifiable Required Skills) * 100 )
-  ```
-  *(If a role defines optional skills, weighted optional coverage fills up to 25% of any remaining gap; the current `IT_Job_Roles_Skills.csv` dataset has no optional-skills column, so `optionalSkills` remains `[]`.)*
-- Generic or unverifiable phrases (e.g., broad category placeholders) are preserved in `unverifiableRequirements` for transparency and **excluded** from the denominator rather than auto-matched.
-- When a role has zero verifiable requirements (`verifiableSkillCount === 0`, `canReliablyEvaluate: false`), the engine returns `evaluationStatus: "NEEDS_REVIEW"`, `matchScore: null`, and `scoreDisplay: "Requirements need review"`.
-- When a role has verifiable skills alongside generic requirements (`needsDataReview: true`), the engine returns `evaluationStatus: "PARTIAL_EVALUATION"` and labels results as `"<score>% (Verified skills only)"`.
-- CSV `certifications` are stored separately and are never scored as technical skills.
+### Recommendations, Saved Jobs & Immutable History Comparison
+- **Job Recommendations (`utils/recommendJobs.js`):** Shares canonical `skillResolver` + Option S2 scoring, excludes `NEEDS_REVIEW` roles, adds `matchReason` explanations, and filters via `role`, `skill`, `minScore`, `evaluationStatus`, `experience`, and `location` query parameters.
+- **Immutable History & Comparison (`P3-07`):** Compound MongoDB indexes (`IXSCAN`-verified) power paginated `/api/resumes` queries (`?page=&limit=&summary=true`), `ScoreTrendChart`, breakdown modals, and `GET /api/resumes/compare?baseId=&targetId=` diffing score deltas, newly acquired skills, and resolved gaps without altering historical scores.
 
 ---
 
-### AI Resume Feedback System
+## Technology Stack
 
-Generates structured qualitative insights via `@google/genai` on the backend (`utils/aiFeedback.js`):
-
-- Resume Summary (`summary`)
-- Strengths (`strengths`)
-- Missing Skills Guidance (`missingSkills`)
-- Improvement Suggestions (`suggestions`)
-- Career Growth Advice (`careerAdvice`)
-
-Includes `401`/`403`/`429` fail-fast handling with secret redaction and bounded retries on transient `503` failures. When the AI provider fails, deterministic ATS scoring and resume persistence still complete and return an `aiError` payload.
+- **Frontend (`client/`):** React `^19.2.0`, Vite `^7.2.4`, Tailwind CSS `^4.1.18`, Axios `^1.13.3`, Recharts `^3.7.0`, Framer Motion `^12.35.2`, Lucide React `^0.575.0`, `@fontsource/inter`
+- **Backend:** Node.js, Express `^5.2.1`, Helmet `^8.1.0`, CORS `^2.8.5`, Multer `^2.0.2`, `pdf-parse ^2.4.5`, `jsonwebtoken ^9.0.3`, `bcrypt ^6.0.0`, `axios ^1.13.6`, `csvtojson ^2.0.14`
+- **Database:** MongoDB + Mongoose `^9.1.5`
+- **AI Provider:** Google Gemini Developer API via `@google/genai ^3.9.0` (`GEMINI_MODEL=gemini-3.6-flash`)
+- **Testing & CI:** Native Node.js test runner (`node --test`), GitHub Actions (`.github/workflows/ci.yml` with `mongo:7` service)
 
 ---
 
-### Job Recommendations & Saved Jobs
+## Architecture
 
-- **Role Catalogue Recommendations (`utils/recommendJobs.js`):** Compares detected resume skills against stored `JobRole` documents in MongoDB (`GET /api/jobs/recommend` and embedded in `POST /api/analyze`). *(Pending `P1-05` update to align matching with `utils/skillResolver.js` and Option S2.)*
-- **External Job Search (`routes/jobFetcher.js`):** Fetches live listings from the Adzuna India Search API (`GET /api/jobs/real`) using `ADZUNA_ID` and `ADZUNA_KEY`.
-- **Saved Jobs (`routes/savedJobs.js`):** Users can bookmark, list, and remove saved job listings under `/api/saved-jobs`.
-
----
-
-### Dashboard & Analytics
-
-- Role selector displaying consolidated role titles and data-review/evaluation indicators.
-- Analysis results view (`client/src/pages/Analyze.jsx`) showing deterministic score display, matched/missing skills, unverifiable requirements, structure score, AI feedback, and recommended jobs.
-- Resume history table and ATS score trend chart (`client/src/pages/History.jsx`, `client/src/pages/DashboardHome.jsx`).
-
----
-
-## System Architecture
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for Mermaid component, trust-boundary, and `/api/analyze` sequence diagrams, and [docs/TECHNICAL_DOCS.md](./docs/TECHNICAL_DOCS.md) for modular monolith layer details, MongoDB indexes, security model, and `ADR-015` synchronous benchmark rationale (`56 ms` avg local pipeline latency).
 
 ```text
-React + Vite + Tailwind Frontend (client/)
-        |  Axios + JWT Bearer Token
+React 19 + Vite SPA (client/)
+        |  HTTPS + Bearer JWT + CORS Allowlist + Rate Limiters + Helmet
         v
-Node.js + Express 5 Backend (index.js, routes/)
-        |-- Multer + pdf-parse + skillExtractor + skillResolver + calculateScore (Option S2)
-        |-- MongoDB + Mongoose (Users, JobRoles, Resumes, SavedJobs)
-        |-- Google Gemini API (@google/genai) -> Structured Qualitative Feedback
-        '-- Adzuna Job Search API (axios) -> External Job Listings
+Express 5 Modular Monolith (routes -> controllers -> services -> domain/repositories)
+        |-- OS Temp Extraction Engine (config/multer + utils/pdfParser -> immediate unlink)
+        |-- Deterministic Option S2 & JD Engine (skillExtractor + skillResolver + calculateScore + jdAnalyzer)
+        |-- Pure-JS PDF 1.4 Export (utils/pdfReportGenerator -> in-memory Buffer stream)
+        |-- MongoDB + Mongoose (users, jobroles [351], resumes [IXSCAN], savedjobs [IXSCAN])
+        |-- Google Gemini (@google/genai, 25s timeout, bounded retry, degraded fallback)
+        '-- Adzuna India Jobs REST API (authenticated query forwarding)
 ```
 
 ---
 
-## Tech Stack
+## Screenshots & Walkthrough
 
-- **Frontend:** React 19, Vite 7, Tailwind CSS 4, React Router, Axios, Chart.js (`react-chartjs-2`), Recharts, Framer Motion, Lucide React
-- **Backend:** Node.js, Express 5, Multer, `pdf-parse`, `jsonwebtoken`, `bcrypt`, `axios`, `cors`
-- **Database:** MongoDB, Mongoose
-- **AI Provider:** Google Gemini Developer API via `@google/genai`
-- **External Job API:** Adzuna Jobs API
+- Interactive step-by-step demonstration script using synthetic test accounts and resumes: [docs/DEMO_SCRIPT.md](./docs/DEMO_SCRIPT.md).
+- **UI Preview Note:** Automated interactive browser screenshots were not captured during local CLI runs because remote Chrome DevTools (`DevToolsActivePort`) was unavailable on the Windows host (`BLOCKED` noted in `ROADMAP.md` `P1-01`). You can preview the live redesigned **Dark Precision Studio** UI locally by starting backend + frontend dev servers and visiting `http://localhost:5173`.
 
 ---
 
-## Database Schema Overview
+## Installation & Environment Variables
 
-- **`User` (`models/User.js`):** `name`, `email` (unique), `password` (bcrypt hash), timestamps.
-- **`JobRole` (`models/JobRole.js`):** `roleKey` (unique), `title`, `displayTitle`, `normalizedTitle`, `sourceRows`, `sourceTitles`, `sourceDescriptions`, `requiredSkills`, `mergedRequiredSkills`, `optionalSkills`, `certifications`, `verifiableSkillCount`, `unverifiableRequirements`, `needsDataReview`, `canReliablyEvaluate`, `description`, `level`, `salaryRange`.
-- **`Resume` (`models/Resume.js`):** `user`, `fileName`, `detectedSkills`, `matchScore`, `scoreDisplay`, `evaluationStatus`, `verifiableSkillCount`, `totalRequirementsCount`, `unverifiableCount`, `needsDataReview`, `canReliablyEvaluate`, `unverifiableRequirements`, `role`, `roleId`, `roleKey`, `roleSourceRows`, `roleResolutionMethod`, `legacyRoleInferred`, `missingSkills`, `aiFeedback`, `structureScore`, `sectionDetails`, `recommendedJobs`, timestamps.
-- **`SavedJob` (`models/SavedJob.js`):** `user`, `title`, `company`, `location`, `link`, timestamps.
-
----
-
-## Installation & Local Setup
-
-### 1. Backend Setup
+### 1. Install Dependencies
 
 ```bash
 npm install
-```
-
-Create `.env` from `.env.example` (never commit `.env`):
-
-```env
-PORT=5000
-MONGO_URI=mongodb://127.0.0.1:27017/ai-resume-analyzer
-JWT_SECRET=change_me_to_a_long_random_secret
-GEMINI_API_KEY=
-GEMINI_MODEL=gemini-3.6-flash
-ADZUNA_ID=
-ADZUNA_KEY=
-```
-
-Start the backend (`http://localhost:5000`):
-
-```bash
-npm start
-```
-
-### 2. Frontend Setup
-
-```bash
 cd client
 npm install
-npm run dev
+cd ..
 ```
 
-Frontend runs at `http://localhost:5173`.
+### 2. Configure Environment Variables
 
-### 3. Role Catalogue Consolidation Scripts (`scripts/`)
+Copy `.env.example` to `.env` at the repository root (never commit `.env`):
 
-Source dataset: `IT_Job_Roles_Skills.csv` (`493` rows consolidated into `351` `JobRole` records).
+| Variable | Default / Example | Required | Description |
+|---|---|---|---|
+| `PORT` | `5000` | Optional | Express server listening port |
+| `NODE_ENV` | `development` | Optional | Enables strict `CORS_ORIGIN` enforcement when `production` |
+| `MONGO_URI` | `mongodb://127.0.0.1:27017/ai-resume-analyzer` | **Required** | MongoDB connection string |
+| `JWT_SECRET` | `change_me_to_a_long_random_secret` | **Required** | HMAC signing secret for JWT auth |
+| `GEMINI_API_KEY` | *(secret)* | Recommended | Google Gemini API key (ATS scoring still works if omitted) |
+| `GEMINI_MODEL` | `gemini-3.6-flash` | Optional | Eligible free-tier Gemini model |
+| `CORS_ORIGIN` | `http://localhost:5173` | **Prod Required** | Comma-separated allowed frontend origins in production |
+| `UPLOAD_TEMP_DIR` | *(OS temp dir)* | Optional | Override isolated temporary PDF upload directory |
+| `ADZUNA_ID` / `ADZUNA_KEY` | *(optional)* | Optional | Enables `/api/jobs/real` live job feed |
 
-- `node scripts/backupBeforeConsolidation.js` — create verified pre-consolidation JSON backups in gitignored `backups/` and inspect references.
-- `node scripts/importCSV.js` — idempotent consolidation/upsert of `IT_Job_Roles_Skills.csv` into `JobRole` (requires backups to exist).
-- `node scripts/backfillResumeRoleProvenance.js` — add `roleId`/`roleKey`/`roleSourceRows` provenance to historical `Resume` records without altering legacy scores or timestamps.
-- `node scripts/verifyConsolidatedDb.js` — read-only DB invariant verification against backups.
-- `scripts/rollbackConsolidation.js` — **UNTESTED** rollback utility (has **not** been tested on a disposable or live database; do not run against live MongoDB without explicit approval and verified backups).
+For the frontend (`client/.env`):
 
----
+```env
+VITE_API_URL=http://localhost:5000/api
+```
 
-## API Endpoints
+### 3. Catalogue Scripts (`scripts/`)
 
-### Authentication (`/api/auth`)
+Source dataset: `IT_Job_Roles_Skills.csv` (`493` CSV rows -> `351` consolidated `JobRole` documents).
 
-- `POST /api/auth/register` — Register a new user
-- `POST /api/auth/login` — Authenticate and receive a JWT
-
-### Analysis & Resumes (JWT Protected)
-
-- `POST /api/analyze` — Upload PDF (`resume` form field) + `roleId` / `roleKey` / `role` to run deterministic ATS scoring, section analysis, recommendations, AI feedback, and persistence
-- `GET /api/resumes` — Fetch the authenticated user's analysis history
-- `GET /api/protected` — Verify JWT authentication
-
-### Job Roles & Recommendations (`/api/jobs`)
-
-- `GET /api/jobs` — List consolidated job roles with provenance and evaluation-readiness metadata
-- `GET /api/jobs/by-key/:roleKey` — Fetch full role details by `roleKey`
-- `GET /api/jobs/recommend` — Recommend roles from the authenticated user's latest resume (JWT protected)
-- `GET /api/jobs/real` — Fetch live Adzuna job listings from the user's latest resume skills (JWT protected)
-
-### Saved Jobs (`/api/saved-jobs`, JWT Protected)
-
-- `POST /api/saved-jobs` — Save a job listing for the authenticated user
-- `GET /api/saved-jobs` — List the authenticated user's saved jobs
-- `DELETE /api/saved-jobs/:id` — Remove a saved job owned by the authenticated user
-
-### Health / Smoke Endpoints
-
-- `GET /api/test` — Basic backend check
-- `GET /api/test-analyze` — Analyze route status check
+- `node scripts/backupBeforeConsolidation.js` — Create verified JSON backups in gitignored `backups/`
+- `node scripts/importCSV.js` — Idempotent consolidated role upsert (requires verified backup)
+- `node scripts/backfillResumeRoleProvenance.js` — Additive provenance backfill for historical `Resume` docs
+- `node scripts/verifyConsolidatedDb.js` — Read-only verification of `351` roles, Option S2 rules, and intact user data
+- `scripts/rollbackConsolidation.js` — **UNTESTED** emergency rollback script (never execute against live DB without approval and disposable-DB test)
 
 ---
 
-## Verification, Governance & Known Limitations
+## Running Locally
 
-- **Project Governance:** See [AGENTS.md](./AGENTS.md), [PROJECT_STATE.md](./PROJECT_STATE.md), [ROADMAP.md](./ROADMAP.md), and [DECISIONS.md](./DECISIONS.md) for verified state, active tasks, and ADRs (`ADR-001` through `ADR-010`).
-- **Known Current Gaps (tracked in `ROADMAP.md`):**
-  - Root `package.json` `"test"` script is still a placeholder (`P2-02`); permanent repository test suites and GitHub Actions CI (`P2-03`) are pending.
-  - `client/` `npm run build` succeeds, while full `client/` `npm run lint` still has pre-existing errors in untouched legacy files (`P1-07`).
-  - `P1-01` awaits final manual live browser + `/api/analyze` + Gemini E2E closeout (`IN_REVIEW`).
-  - Security hardening (`P1-02`, `P1-03`), recommendation normalization (`P1-05`), and AI null/error UX (`P1-06`) remain active Phase 1 work.
+```bash
+# Terminal 1 — Express backend (http://localhost:5000)
+npm start
+
+# Terminal 2 — React/Vite frontend (http://localhost:5173)
+npm --prefix client run dev
+```
+
+Observability endpoints:
+- `GET http://localhost:5000/api/health` — Process uptime & liveness
+- `GET http://localhost:5000/api/ready` — MongoDB readiness ping + PDF/Gemini/DB latency metrics
+
+---
+
+## API Documentation (OpenAPI 3.0.3)
+
+- **Raw JSON Specification:** [docs/openapi.json](./docs/openapi.json) or `GET http://localhost:5000/api/docs/openapi.json`
+- **HTML Endpoint Explorer (zero external scripts):** `GET http://localhost:5000/api/docs`
+
+Implemented route groups:
+- `/api/health`, `/api/ready`, `/api/docs`, `/api/docs/openapi.json`
+- `/api/auth/register`, `/api/auth/login`, `/api/protected`
+- `/api/jobs`, `/api/jobs/by-key/:roleKey`
+- `/api/analyze` (PDF multipart + `role_template` or `job_description` mode)
+- `/api/resumes`, `/api/resumes/compare`, `/api/resumes/:id`, `/api/resumes/:id/report`
+- `/api/jobs/recommend`, `/api/recommendations`, `/api/jobs/real`
+- `/api/saved-jobs`, `/api/saved-jobs/:id`
+
+---
+
+## Testing & CI Instructions
+
+All automated unit and integration suites use **mocked Gemini responses** and **isolated `ai-resume-analyzer-test-*` MongoDB databases** so owner history and free-tier quotas are never touched:
+
+```bash
+# Backend syntax lint across all source, script, and test files
+npm run lint
+
+# Offline unit tests (no DB or API calls needed)
+npm test
+
+# MongoDB integration tests (requires running local MongoDB on 127.0.0.1:27017 or TEST_MONGO_BASE_URI)
+npm run test:integration
+
+# Frontend ESLint and Vite production bundle build
+npm --prefix client run lint
+npm --prefix client run build
+
+# Read-only DB & S2 scoring verification
+node scripts/verifyConsolidatedDb.js
+```
+
+Continuous integration in [.github/workflows/ci.yml](./.github/workflows/ci.yml) runs backend lint, frontend lint, unit tests, `mongo:7` integration tests, and Vite production build on pushes and PRs to `main` and `ui-redesign` without secrets.
+
+---
+
+## Deployment Instructions
+
+Zero-cost provider templates (`render.yaml`, `client/vercel.json`) and step-by-step HTTPS/CORS/MongoDB Atlas M0 instructions are documented in [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). Live public cloud deployment (`P4-01`) is currently **BLOCKED** awaiting cloud account provisioning, Atlas M0 setup, and owner authorization.
+
+---
+
+## Governance & Known Limitations
+
+- **Project Docs:** [AGENTS.md](./AGENTS.md), [PROJECT_STATE.md](./PROJECT_STATE.md), [ROADMAP.md](./ROADMAP.md), [DECISIONS.md](./DECISIONS.md), [docs/ROLE_DATA_AUDIT.md](./docs/ROLE_DATA_AUDIT.md).
+- **Known Limitations:**
+  1. **Gemini Free Tier:** Development relies on free-tier quota and does not provide production SLA or zero-data-retention contractual guarantees.
+  2. **Dataset Generic Requirements:** Out of `351` consolidated CSV roles, `155` roles with zero verifiable technical keywords remain transparently flagged `NEEDS_REVIEW` (`docs/ROLE_DATA_AUDIT.md`) rather than fabricating missing requirements.
+  3. **Single-Instance Rate Limiting:** `middleware/rateLimit.js` keeps counters in process memory (`ADR-013`), suitable for single-instance deployment and replaceable with Redis on horizontal scale-out.
+  4. **Browser Walkthrough & Live Deploy:** Interactive Chrome capture (`P1-01`) awaits host remote debugging (`DevToolsActivePort`), and external cloud deploy (`P4-01`) awaits owner credentials.
 
 ---
 
