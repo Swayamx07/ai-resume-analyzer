@@ -1,0 +1,91 @@
+# Production Readiness Roadmap — Resume Analyzer
+
+> The 28 tasks below are the agreed development plan. Statuses reflect verified inspection against the live repository and MongoDB (last synced `2026-12-13`). A task is not complete merely because code has been generated.
+
+## Status & Evidence Legend
+
+Roadmap tasks use workflow statuses qualified by `AGENTS.md` §2 evidence levels (`VERIFIED`, `REPORTED`, `PARTIAL`, `PENDING`, `PROPOSED`, `BLOCKED`, `UNKNOWN`):
+
+- `DONE-REPORTED` — implementation and tests reported complete; re-verify before relying on them.
+- `IN_REVIEW` — implementation and automated checks `VERIFIED` or `REPORTED`, but required manual/end-to-end validation remains `PENDING`.
+- `PARTIAL` — partial implementation or partial checks `VERIFIED` in the repository, while remaining acceptance criteria are `PENDING`.
+- `NOT_STARTED` — target feature/fix work is `PENDING` without implementation on that scope.
+- `BLOCKED` — cannot proceed until a named blocker is resolved.
+
+## Phase 1 — Make the product trustworthy (P0)
+
+**Goal:** Correctness, privacy, security and reliability.
+
+| ID | Task | Status | Evidence & Remaining Acceptance Criteria |
+|---|---|---|---|
+| P1-01 | Consolidate role catalogue inconsistencies without losing source requirements | `IN_REVIEW` | **VERIFIED** (2026-12-13): 493 CSV rows → 351 unique `roleKey` `JobRole` docs; source rows/provenance retained; Option S2 concrete-only scoring verified; 99 `Resume` history docs preserved and backfilled; idempotent re-runs confirmed; Vite build passes; modified UI files lint clean. **PENDING:** full live PDF upload → `/api/analyze` → live Gemini → MongoDB browser closeout (do not mark `P1-01` complete until this live end-to-end browser test passes). |
+| P1-02 | Audit and fix ownership authorization on every private API | `PARTIAL` | **VERIFIED in code (`PARTIAL`):** JWT 401/user lookup (`middleware/authMiddleware.js`), `SavedJob` ownership scoping & ObjectId check (`routes/savedJobs.js`), and `userId`-scoped queries in `GET /api/resumes` & `GET /api/jobs/recommend` (mocked DB checks passed in `verify_p0.js` / `test_api_flows.js`). **PENDING:** route-by-route audit; fix `routes/jobFetcher.js` (`req.user` query, Adzuna query encoding, guarded `results`), `controllers/authController.js` (`try/catch`/validation), and empty `routes/recommendationRoutes.js`; run synthetic multi-user integration tests against real MongoDB. |
+| P1-03 | Harden PDF upload validation and temporary-file cleanup | `PARTIAL` | **VERIFIED in code (`PARTIAL`):** `.pdf` ext + MIME filter, `5 MB` cap, and randomized safe filenames (`config/multer.js`); `%PDF-` signature check + pure-JS `pdf-parse` cleanup (`utils/pdfParser.js`); `MulterError` handling + `finally` `fs.unlink` (`index.js`); spoofed/corrupt PDF unit tests passed (`test_fixes.js`). **PENDING:** strict magic-byte offset check, PDF page-count/decompression resource limits, awaited temp-file cleanup, pre-disk role validation, storage isolation & concurrency abuse tests. |
+| P1-04 | Resolve data-review issues in important job roles | `PARTIAL` | **VERIFIED DB metrics** (2026-12-13): **316** consolidated roles flagged `needsDataReview: true` and **155** marked `canReliablyEvaluate: false`. **PENDING:** prioritize frequently used roles using verified source evidence, preserving provenance and review-needed flags where unsupported. |
+| P1-05 | Fix recommendation engine normalization | `NOT_STARTED` | **VERIFIED defect (fix `PENDING`):** `utils/recommendJobs.js` still uses plain `.toLowerCase().trim()` matching across all `requiredSkills` instead of `utils/skillResolver.js` aliases and Option S2 denominators. Needs unified resolver + positive/negative alias tests. |
+| P1-06 | Verify Gemini loading, errors and retries | `PARTIAL` | **VERIFIED offline (`PARTIAL`):** backend `@google/genai` error mapping (`401`/`403`/`429` fail-fast + secret redaction, bounded `503` retries, incomplete JSON rejection) passed 7 unit tests (`test_gemini_migration.js`; live Gemini skipped). **VERIFIED UI defect (`PENDING`):** `Analyze.jsx` displays blank AI cards on `aiFeedback: null` and does not surface `aiError` or retry state. Also fix `test-gemini.mjs` model fallback (`gemini-3.8-flash` vs `gemini-3.6-flash`). |
+| P1-07 | Resolve existing ESLint issues | `PARTIAL` | **VERIFIED** (2026-12-13): all 4 modified UI files (`Analyze.jsx`, `DashboardHome.jsx`, `ResumeHistoryTable.jsx`, `ScoreTrendChart.jsx`) pass ESLint cleanly. **PENDING:** full `client/` `npm run lint` still reports **5 errors** in untouched files (`App.jsx`, `DashboardLayout.jsx`, `Results.jsx` with top-level undefined `categorizeSkills`/`result`, and unused `ResumeUpload.jsx`). |
+
+### P1-01 closeout & verified baseline (2026-12-13)
+
+- **VERIFIED** in live MongoDB: **351** `JobRole` documents (**316** `needsDataReview: true`, **155** `canReliablyEvaluate: false`), **99** `Resume` documents (**99** with non-empty `roleKey` provenance), **5** `User` documents, **10** `SavedJob` documents.
+- **VERIFIED** by execution: `scripts/verifyConsolidatedDb.js`, live Express `jobRoutes` test, `test_consolidated_migration.js`, `verify_p0.js` (6/6), `verify_p1.js` (8/8), `test_fixes.js` (10/10), `test_api_flows.js`, `test_gemini_migration.js` (7/7 offline passed, 1 live skipped), and `client` `vite build`.
+- **PENDING closeout:** Manual browser verification and full live PDF upload → `/api/analyze` → live Gemini → MongoDB flow. Do not mark `P1-01` complete until this live end-to-end browser test passes, and do not repeat the database migration unless a new, approved migration is needed.
+
+## Phase 2 — Make the backend stronger (P1)
+
+**Goal:** Maintainability, automated quality gates and operational reliability.
+
+| ID | Task | Status | Acceptance criteria |
+|---|---|---|---|
+| P2-01 | Separate controllers, services and repository responsibilities | `NOT_STARTED` | Responsibilities are clear (`index.js` thin, route/service separation); existing API contracts preserved; refactoring is incremental and covered by tests. |
+| P2-02 | Add permanent unit and integration tests | `PARTIAL` | Move useful scratch verification suites into a maintained repository test directory; fix root `package.json` placeholder `"test"` script; establish deterministic fixtures and MongoDB integration setup. |
+| P2-03 | Add GitHub Actions CI pipeline | `NOT_STARTED` | Pull requests run install, lint, unit/integration tests and frontend build; failures block merge. |
+| P2-04 | Implement rate limiting and request validation | `NOT_STARTED` | Auth, upload, analysis and public routes have appropriate limits; API inputs validated; predictable 400/401/403/404/413/429/5xx behavior. |
+| P2-05 | Add database indexes based on measured query patterns | `NOT_STARTED` | Query patterns inspected with explain plans; indexes justified by measurements; migration and write overhead considered. |
+| P2-06 | Add structured logging and health endpoints | `NOT_STARTED` | Structured logs with request IDs; sensitive data redacted; liveness/readiness checks; useful error and latency signals. |
+| P2-07 | Test concurrent resume uploads and AI failures | `NOT_STARTED` | Concurrency, timeouts, provider outages, duplicate requests, cleanup and recovery tested under controlled load. |
+
+## Phase 3 — Make it a better product (P2)
+
+**Goal:** Improve user value, transparency, responsiveness and product experience.
+
+| ID | Task | Status | Acceptance criteria |
+|---|---|---|---|
+| P3-01 | Add actual job-description-based analysis | `NOT_STARTED` | User can paste a real job description; it is validated and analyzed against the resume; result records preserve the target description/version. |
+| P3-02 | Show explainable ATS score breakdown | `PARTIAL` | Option S2 matched/missing/unverifiable requirements and verifiable denominator are implemented in `Analyze.jsx` / `ResumeHistoryTable.jsx`; full breakdown card + UI tests remain `PENDING`. |
+| P3-03 | Add asynchronous analysis jobs if latency requires it | `NOT_STARTED` | First benchmark synchronous processing; introduce queue/status/polling or SSE only if latency/concurrency warrants it; retries and idempotency tested. |
+| P3-04 | Build polished responsive Dashboard and Analyze pages | `NOT_STARTED` | Approved design system; desktop/mobile layouts; accessible states; no regression to existing functionality. |
+| P3-05 | Add downloadable PDF analysis reports | `NOT_STARTED` | Secure per-user report generation; correct data; privacy controls; generated files have lifecycle/cleanup policy. |
+| P3-06 | Improve job recommendations | `PARTIAL` | Shared skill resolver; explainable ranking; tests for false positives; later include experience/location/preferences only when data supports them. |
+| P3-07 | Add analysis history comparison | `NOT_STARTED` | User can compare versions of their own analyses; historical scores are not silently recalculated; role/data provenance displayed. |
+
+## Phase 4 — Make it interview-ready (P3)
+
+**Goal:** Demonstrable, documented and operationally credible project.
+
+| ID | Task | Status | Acceptance criteria |
+|---|---|---|---|
+| P4-01 | Deploy complete application | `NOT_STARTED` | Production frontend/backend, secure configuration, HTTPS, managed database, deployment and rollback instructions. |
+| P4-02 | Create architecture diagram | `NOT_STARTED` | Diagram matches actual deployed architecture, boundaries, data stores and async flows. |
+| P4-03 | Write API documentation with Swagger/OpenAPI | `NOT_STARTED` | Auth, request/response schemas, errors and example flows documented and kept current. |
+| P4-04 | Document database design and API flows | `NOT_STARTED` | ER/model overview, indexes, ownership model, upload and analysis sequence documented. |
+| P4-05 | Document technical decisions and trade-offs | `PARTIAL` | `DECISIONS.md` records accepted decisions (`ADR-001` through `ADR-010`) with context, alternatives, consequences and dates. |
+| P4-06 | Create demonstration video | `NOT_STARTED` | Short walkthrough uses synthetic/anonymized data; demonstrates a complete user journey and known limitations. |
+| P4-07 | Write detailed project README | `PARTIAL` | Stale `n8n` and legacy ATS-formula sections updated (2026-12-13) to match Option S2, `@google/genai`, consolidated `scripts/`, and live routes; remaining deployment, CI, and permanent test-suite docs remain `PENDING` until Phases 2–4. |
+
+## Work order and dependencies
+
+1. **Governance & Git readiness (workspace/skills `VERIFIED`; Git staging `PENDING`):** Active workspace `d:\Resume Analyzer\ai-resume-analyzer`, `AGENTS.md` (`PARTIAL` evidence label added), and custom skills (`project-task`, `task-verification`) are **VERIFIED**; review and execute the separated Git staging plan (application code + required untracked helpers, migration scripts, governance docs) before committing.
+2. Close `P1-01` (`IN_REVIEW`) only after passing the full live end-to-end browser PDF upload → `/api/analyze` → live Gemini → MongoDB test; do not rerun the database migration unnecessarily.
+3. `P1-02` authorization audit/fix (`PARTIAL` → `VERIFIED` across all private routes + synthetic multi-user tests).
+4. `P1-03` upload security completion (`PARTIAL` → `VERIFIED` strict signature/limits/cleanup/isolation).
+5. `P1-04` role data review for priority roles.
+6. `P1-05` recommendation normalization (`utils/recommendJobs.js`).
+7. `P1-06` Gemini user-facing error/loading UX & live flow verification.
+8. `P1-07` lint cleanup & unused/broken component removal.
+9. Then Phase 2, Phase 3, and Phase 4 in order, adjusting dependencies based on actual findings.
+
+## Task completion policy
+
+A task may be marked `DONE-REPORTED` only when its acceptance criteria and required tests have evidence. If manual verification, live-provider checks, security tests or production validation remain, use `IN_REVIEW` or `PARTIAL` and name the gap.

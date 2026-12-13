@@ -1,369 +1,216 @@
-# 🚀 AI Resume Analyzer & Real-Time Job Recommendation Platform
+# AI Resume Analyzer & Job Match Platform
 
-An **AI-powered full-stack career intelligence platform** that analyzes resumes, simulates ATS scoring, detects skill gaps, generates professional AI feedback, and recommends real-world job opportunities using workflow automation.
-
-Built with **MERN Stack + AI + Workflow Automation (n8n)**.
+A MERN-stack resume analysis platform that extracts skills from PDF resumes, evaluates candidate coverage against a consolidated IT job-role catalogue using deterministic Option S2 ATS scoring, generates qualitative feedback via the Google Gemini API (`@google/genai`), stores per-user analysis history in MongoDB, and surfaces role-based and Adzuna job recommendations.
 
 ---
 
-## 🌍 Overview
+## Overview
 
-This platform simulates a **modern Applicant Tracking System (ATS)** used by recruiters and enhances it with **AI intelligence and real-time job discovery automation**.
+This platform models deterministic technical skill screening paired with structured LLM feedback:
 
-Users can:
-
-* Upload resumes (PDF)
-* Get ATS-style match score for a specific job role
-* Detect existing & missing skills
-* Receive structured AI feedback
-* Get **real-world job recommendations automatically**
-* Track resume analysis history via dashboard
+- Upload PDF resumes (`5 MB` max via Multer, parsed with pure-JS `pdf-parse`).
+- Select a consolidated IT job role sourced from `IT_Job_Roles_Skills.csv` (`351` unique roles from `493` CSV rows).
+- Extract candidate skills (`utils/skillExtractor.js`) and resolve canonical aliases (`utils/skillResolver.js`).
+- Compute deterministic, explainable skill-match scores (`utils/calculateScore.js`, Option S2).
+- Generate structured qualitative feedback via backend Google Gemini integration (`utils/aiFeedback.js`).
+- Save user-owned analysis history, score trends, and bookmarked jobs in MongoDB.
 
 ---
 
-## 🎯 Key Features
+## Key Features
 
-### 🔐 Authentication & Security
+### Authentication & Ownership Scoping
 
-* JWT-based authentication
-* Protected API routes
-* Secure resume storage & analysis history
-* Session-based user data isolation
-
----
-
-### 📄 Resume Processing Engine
-
-* PDF upload via Multer
-* Automated resume text extraction
-* Intelligent skill detection system
-* Skill normalization using custom skill mapping
+- JWT-based authentication (`jsonwebtoken`, `bcrypt` password hashing, `Authorization: Bearer <token>`).
+- Protected API routes via `middleware/authMiddleware.js`.
+- Per-user scoping on saved jobs (`routes/savedJobs.js`), resume history (`GET /api/resumes`), and personalized job recommendations (`GET /api/jobs/recommend`).
+- *Note:* Route-by-route security hardening, auth controller validation, `routes/jobFetcher.js` fixes, upload abuse hardening, and multi-user integration tests remain active Phase 1 tasks (`P1-02`, `P1-03` in `ROADMAP.md`).
 
 ---
 
-### 📊 ATS Match Scoring System
+### Resume Processing Engine
 
-Simulates recruiter screening logic.
-
-**Formula**
-
-```
-Match Score = (Matched Skills / Total Required Skills) × 100
-```
-
-Capabilities:
-
-* Skill-to-role comparison
-* Missing skill detection
-* Match scoring visualization
-* Resume structure scoring
+- PDF upload handling via `config/multer.js` (`.pdf` extension, MIME filter, `5 MB` cap, randomized filenames).
+- Pure-JS `pdf-parse` (`PDFParse`) text extraction (`utils/pdfParser.js`) with `%PDF-` signature validation.
+- Contextual skill extraction (`utils/skillExtractor.js`, `data/skillsMap.js`) and alias normalization (`utils/skillResolver.js`, e.g., `NodeJS` -> `Node.js`, `HTML5` -> `HTML`) without conflating distinct technologies.
+- Rule-based resume section completeness check (`utils/resumeSectionAnalyzer.js`).
 
 ---
 
-### 🤖 AI Resume Feedback System
+### Deterministic ATS Match Scoring (Option S2)
 
-Generates structured professional insights:
+Scores are computed strictly in deterministic backend code (`utils/calculateScore.js`). Gemini never computes or overrides numeric scores.
 
-* Resume Summary
-* Strengths Identification
-* Missing Skills Suggestions
-* Resume Improvement Actions
-* Career Growth Advice
+**Option S2 Rules:**
 
-Powered by **LLM inference (Groq / Open Source Models)**.
-
----
-
-### 💼 Real-Time Job Recommendation Engine
-
-This is the **core advanced feature**.
-
-Instead of static dataset recommendations:
-
-* Resume skills are sent to **n8n automation workflow**
-* Workflow fetches real jobs from public job APIs
-* Jobs are filtered based on skill relevance
-* Top matching jobs are returned to backend
-* Displayed instantly in UI
-
-**Pipeline Logic**
-
-```
-Resume → Skill Extraction → Automation Webhook →
-External Job API → Filtering Engine →
-Recommended Jobs → UI Rendering
-```
+- Evaluates verified skill coverage strictly over concrete, verifiable requirements (`verifiableSkillCount`):
+  ```text
+  Match Score = round( (Matched Verifiable Skills / Verifiable Required Skills) * 100 )
+  ```
+  *(If a role defines optional skills, weighted optional coverage fills up to 25% of any remaining gap; the current `IT_Job_Roles_Skills.csv` dataset has no optional-skills column, so `optionalSkills` remains `[]`.)*
+- Generic or unverifiable phrases (e.g., broad category placeholders) are preserved in `unverifiableRequirements` for transparency and **excluded** from the denominator rather than auto-matched.
+- When a role has zero verifiable requirements (`verifiableSkillCount === 0`, `canReliablyEvaluate: false`), the engine returns `evaluationStatus: "NEEDS_REVIEW"`, `matchScore: null`, and `scoreDisplay: "Requirements need review"`.
+- When a role has verifiable skills alongside generic requirements (`needsDataReview: true`), the engine returns `evaluationStatus: "PARTIAL_EVALUATION"` and labels results as `"<score>% (Verified skills only)"`.
+- CSV `certifications` are stored separately and are never scored as technical skills.
 
 ---
 
-### ⚙️ Workflow Automation (n8n Integration)
+### AI Resume Feedback System
 
-* Webhook-based automation trigger
-* HTTP job API fetch node
-* JavaScript filtering node
-* Production & Test webhook modes
-* Enables scalable automation features like:
+Generates structured qualitative insights via `@google/genai` on the backend (`utils/aiFeedback.js`):
 
-Future Automation Ideas:
+- Resume Summary (`summary`)
+- Strengths (`strengths`)
+- Missing Skills Guidance (`missingSkills`)
+- Improvement Suggestions (`suggestions`)
+- Career Growth Advice (`careerAdvice`)
 
-* Daily job alerts
-* Email notifications
-* Skill learning roadmap automation
-* Application tracking
+Includes `401`/`403`/`429` fail-fast handling with secret redaction and bounded retries on transient `503` failures. When the AI provider fails, deterministic ATS scoring and resume persistence still complete and return an `aiError` payload.
 
 ---
 
-### 📂 Dashboard & Analytics
+### Job Recommendations & Saved Jobs
 
-Users can:
-
-* View resume analysis history
-* Track ATS score trends
-* Explore past recommended jobs
-* Monitor skill improvement
+- **Role Catalogue Recommendations (`utils/recommendJobs.js`):** Compares detected resume skills against stored `JobRole` documents in MongoDB (`GET /api/jobs/recommend` and embedded in `POST /api/analyze`). *(Pending `P1-05` update to align matching with `utils/skillResolver.js` and Option S2.)*
+- **External Job Search (`routes/jobFetcher.js`):** Fetches live listings from the Adzuna India Search API (`GET /api/jobs/real`) using `ADZUNA_ID` and `ADZUNA_KEY`.
+- **Saved Jobs (`routes/savedJobs.js`):** Users can bookmark, list, and remove saved job listings under `/api/saved-jobs`.
 
 ---
 
-## 🏗 System Architecture
+### Dashboard & Analytics
 
-```
-React + Tailwind Frontend
-        ↓
-Node.js / Express Backend
-        ↓
-MongoDB Database
-        ↓
-AI Feedback Engine (LLM API)
-        ↓
-Workflow Automation (n8n)
-        ↓
-External Job APIs
+- Role selector displaying consolidated role titles and data-review/evaluation indicators.
+- Analysis results view (`client/src/pages/Analyze.jsx`) showing deterministic score display, matched/missing skills, unverifiable requirements, structure score, AI feedback, and recommended jobs.
+- Resume history table and ATS score trend chart (`client/src/pages/History.jsx`, `client/src/pages/DashboardHome.jsx`).
+
+---
+
+## System Architecture
+
+```text
+React + Vite + Tailwind Frontend (client/)
+        |  Axios + JWT Bearer Token
+        v
+Node.js + Express 5 Backend (index.js, routes/)
+        |-- Multer + pdf-parse + skillExtractor + skillResolver + calculateScore (Option S2)
+        |-- MongoDB + Mongoose (Users, JobRoles, Resumes, SavedJobs)
+        |-- Google Gemini API (@google/genai) -> Structured Qualitative Feedback
+        '-- Adzuna Job Search API (axios) -> External Job Listings
 ```
 
 ---
 
-## 🔄 Application Flow
+## Tech Stack
 
-1️⃣ User uploads resume
-2️⃣ Backend extracts text
-3️⃣ Skills are detected
-4️⃣ ATS score calculated
-5️⃣ AI feedback generated
-6️⃣ Resume stored in MongoDB
-7️⃣ Skills sent to n8n webhook
-8️⃣ Automation fetches real job listings
-9️⃣ Matching jobs returned to backend
-🔟 Jobs displayed in frontend
+- **Frontend:** React 19, Vite 7, Tailwind CSS 4, React Router, Axios, Chart.js (`react-chartjs-2`), Recharts, Framer Motion, Lucide React
+- **Backend:** Node.js, Express 5, Multer, `pdf-parse`, `jsonwebtoken`, `bcrypt`, `axios`, `cors`
+- **Database:** MongoDB, Mongoose
+- **AI Provider:** Google Gemini Developer API via `@google/genai`
+- **External Job API:** Adzuna Jobs API
 
 ---
 
-## 🛠 Tech Stack
+## Database Schema Overview
 
-### Frontend
-
-* React.js
-* Tailwind CSS
-* Axios
-* React Router
-
-### Backend
-
-* Node.js
-* Express.js
-* Multer (File Upload)
-* PDF Parsing
-
-### Database
-
-* MongoDB
-* Mongoose
-
-### AI
-
-* Groq LLM API / Open Source Models
-
-### Automation
-
-* n8n Workflow Engine
-* Webhook Triggers
-* External Job APIs
+- **`User` (`models/User.js`):** `name`, `email` (unique), `password` (bcrypt hash), timestamps.
+- **`JobRole` (`models/JobRole.js`):** `roleKey` (unique), `title`, `displayTitle`, `normalizedTitle`, `sourceRows`, `sourceTitles`, `sourceDescriptions`, `requiredSkills`, `mergedRequiredSkills`, `optionalSkills`, `certifications`, `verifiableSkillCount`, `unverifiableRequirements`, `needsDataReview`, `canReliablyEvaluate`, `description`, `level`, `salaryRange`.
+- **`Resume` (`models/Resume.js`):** `user`, `fileName`, `detectedSkills`, `matchScore`, `scoreDisplay`, `evaluationStatus`, `verifiableSkillCount`, `totalRequirementsCount`, `unverifiableCount`, `needsDataReview`, `canReliablyEvaluate`, `unverifiableRequirements`, `role`, `roleId`, `roleKey`, `roleSourceRows`, `roleResolutionMethod`, `legacyRoleInferred`, `missingSkills`, `aiFeedback`, `structureScore`, `sectionDetails`, `recommendedJobs`, timestamps.
+- **`SavedJob` (`models/SavedJob.js`):** `user`, `title`, `company`, `location`, `link`, timestamps.
 
 ---
 
-## 🗂 Database Schema
+## Installation & Local Setup
 
-### Users
+### 1. Backend Setup
 
-* name
-* email
-* password (hashed)
-
-### Resumes
-
-* user
-* fileName
-* detectedSkills
-* matchScore
-* structureScore
-* missingSkills
-* aiFeedback
-* recommendedJobs
-* createdAt
-
-### JobRoles
-
-* title
-* requiredSkills
-* description
-* level
-* salaryRange
-
----
-
-## ⚙️ Installation
-
-### Clone Repository
-
-```
-git clone https://github.com/your-username/ai-resume-analyzer.git
-cd ai-resume-analyzer
-```
-
----
-
-### Backend Setup
-
-```
+```bash
 npm install
 ```
 
-Create `.env`
+Create `.env` from `.env.example` (never commit `.env`):
 
-```
+```env
+PORT=5000
 MONGO_URI=mongodb://127.0.0.1:27017/ai-resume-analyzer
-JWT_SECRET=your_secret
-GROQ_API_KEY=your_key
+JWT_SECRET=change_me_to_a_long_random_secret
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.6-flash
+ADZUNA_ID=
+ADZUNA_KEY=
 ```
 
-Run backend
+Start the backend (`http://localhost:5000`):
 
-```
-nodemon index.js
-```
-
-Server:
-
-```
-http://localhost:5000
+```bash
+npm start
 ```
 
----
+### 2. Frontend Setup
 
-### Frontend Setup
-
-```
+```bash
 cd client
 npm install
 npm run dev
 ```
 
-Frontend:
+Frontend runs at `http://localhost:5173`.
 
-```
-http://localhost:5173
-```
+### 3. Role Catalogue Consolidation Scripts (`scripts/`)
 
----
+Source dataset: `IT_Job_Roles_Skills.csv` (`493` rows consolidated into `351` `JobRole` records).
 
-### Automation Setup (n8n)
-
-Run locally:
-
-```
-npx n8n
-```
-
-Create workflow:
-
-* Webhook Node
-* HTTP Request Node (Job API)
-* Code Node (Skill Filtering)
-
-Activate workflow.
-
-Production webhook:
-
-```
-http://localhost:5678/webhook/job-search
-```
+- `node scripts/backupBeforeConsolidation.js` — create verified pre-consolidation JSON backups in gitignored `backups/` and inspect references.
+- `node scripts/importCSV.js` — idempotent consolidation/upsert of `IT_Job_Roles_Skills.csv` into `JobRole` (requires backups to exist).
+- `node scripts/backfillResumeRoleProvenance.js` — add `roleId`/`roleKey`/`roleSourceRows` provenance to historical `Resume` records without altering legacy scores or timestamps.
+- `node scripts/verifyConsolidatedDb.js` — read-only DB invariant verification against backups.
+- `scripts/rollbackConsolidation.js` — **UNTESTED** rollback utility (has **not** been tested on a disposable or live database; do not run against live MongoDB without explicit approval and verified backups).
 
 ---
 
-## 🔐 API Endpoints
+## API Endpoints
 
-### Authentication
+### Authentication (`/api/auth`)
 
-* `POST /api/auth/register`
-* `POST /api/auth/login`
+- `POST /api/auth/register` — Register a new user
+- `POST /api/auth/login` — Authenticate and receive a JWT
 
-### Resume
+### Analysis & Resumes (JWT Protected)
 
-* `POST /api/analyze`
-* `GET /api/resumes`
+- `POST /api/analyze` — Upload PDF (`resume` form field) + `roleId` / `roleKey` / `role` to run deterministic ATS scoring, section analysis, recommendations, AI feedback, and persistence
+- `GET /api/resumes` — Fetch the authenticated user's analysis history
+- `GET /api/protected` — Verify JWT authentication
 
-### Job Roles
+### Job Roles & Recommendations (`/api/jobs`)
 
-* `GET /api/jobs`
+- `GET /api/jobs` — List consolidated job roles with provenance and evaluation-readiness metadata
+- `GET /api/jobs/by-key/:roleKey` — Fetch full role details by `roleKey`
+- `GET /api/jobs/recommend` — Recommend roles from the authenticated user's latest resume (JWT protected)
+- `GET /api/jobs/real` — Fetch live Adzuna job listings from the user's latest resume skills (JWT protected)
 
----
+### Saved Jobs (`/api/saved-jobs`, JWT Protected)
 
-## 🧪 Challenges Solved
+- `POST /api/saved-jobs` — Save a job listing for the authenticated user
+- `GET /api/saved-jobs` — List the authenticated user's saved jobs
+- `DELETE /api/saved-jobs/:id` — Remove a saved job owned by the authenticated user
 
-* ATS scoring consistency issues
-* Resume skill extraction accuracy
-* AI JSON response parsing
-* JWT protected route debugging
-* Workflow webhook test vs production mode confusion
-* Job API SSL & filtering problems
-* Frontend async state rendering bugs
+### Health / Smoke Endpoints
 
----
-
-## 🚀 Future Improvements
-
-* Semantic skill matching (vector embeddings)
-* Resume rewriting with AI
-* Job match percentage visualization
-* Email job alerts automation
-* Redis job cache layer
-* Cloud deployment (AWS / Render / Vercel)
-* SaaS subscription model
+- `GET /api/test` — Basic backend check
+- `GET /api/test-analyze` — Analyze route status check
 
 ---
 
-## 💡 Real-World Impact
+## Verification, Governance & Known Limitations
 
-* Helps students optimize resumes
-* Simulates recruiter ATS filtering
-* Provides real job opportunities
-* Can scale into full career SaaS platform
+- **Project Governance:** See [AGENTS.md](./AGENTS.md), [PROJECT_STATE.md](./PROJECT_STATE.md), [ROADMAP.md](./ROADMAP.md), and [DECISIONS.md](./DECISIONS.md) for verified state, active tasks, and ADRs (`ADR-001` through `ADR-010`).
+- **Known Current Gaps (tracked in `ROADMAP.md`):**
+  - Root `package.json` `"test"` script is still a placeholder (`P2-02`); permanent repository test suites and GitHub Actions CI (`P2-03`) are pending.
+  - `client/` `npm run build` succeeds, while full `client/` `npm run lint` still has pre-existing errors in untouched legacy files (`P1-07`).
+  - `P1-01` awaits final manual live browser + `/api/analyze` + Gemini E2E closeout (`IN_REVIEW`).
+  - Security hardening (`P1-02`, `P1-03`), recommendation normalization (`P1-05`), and AI null/error UX (`P1-06`) remain active Phase 1 work.
 
 ---
 
-## 👨‍💻 Author
+## Author
 
 **Swayam Patil**
-AIML Student
-MERN + AI + Automation Developer
-
----
-
-## ⭐ Support
-
-If this project helped you:
-
-⭐ Star the repository
-💬 Share feedback
-🚀 Contribute improvements
-
----

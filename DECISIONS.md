@@ -1,0 +1,79 @@
+# Architecture Decision Log — Resume Analyzer
+
+> Record accepted decisions and material proposals here. Do not turn a proposal into an accepted decision without explicit user approval. Add new entries rather than silently rewriting history.
+
+## ADR-001 — Keep ATS numerical scoring deterministic
+
+- **Status:** ACCEPTED (reported implementation)
+- **Context:** LLM-generated numerical scores are difficult to reproduce and explain. Skill matching needs predictable behavior and testable edge cases.
+- **Decision:** Calculate the numeric skill-match score with deterministic code. Gemini may generate narrative explanations and career feedback, but must not determine or override the numeric score.
+- **Consequences:** Scoring logic requires strong curated requirements, canonical skill names, transparent denominators and regression tests.
+
+## ADR-002 — Use Google Gemini as the current development LLM provider
+
+- **Status:** ACCEPTED for current development; production provider decision remains OPEN
+- **Context:** The previous Groq model/key path failed; a Gemini API smoke test succeeded with `gemini-3.6-flash`.
+- **Decision:** The backend uses the Google Gen AI SDK (`@google/genai`) with environment configuration `GEMINI_API_KEY` and `GEMINI_MODEL`.
+- **Consequences / caveats:** Free-tier quotas and availability can change. The free tier is not an uptime guarantee or a production privacy guarantee. Re-check current provider terms, quotas, retention/data-use settings and budget before accepting real customer data. Never expose the key in frontend code or logs.
+
+## ADR-003 — Use the supplied CSV as the job-role source dataset
+
+- **Status:** ACCEPTED
+- **Context:** The user supplied `IT_Job_Roles_Skills.csv` with job titles, descriptions, skills and certifications.
+- **Decision:** Use this dataset as the source for the current job-role catalogue unless the user explicitly approves another source.
+- **Consequences:** Preserve source row provenance. Do not invent requirements. Certifications remain separate from technical skill scoring. The CSV does not define a separate optional-skills column, so optional skills remain empty unless the dataset is formally extended.
+
+## ADR-004 — Consolidate to one selectable role per normalized title
+
+- **Status:** ACCEPTED and REPORTED IMPLEMENTED
+- **Context:** Capitalization variants and repeated titles created confusing duplicate dropdown options. Some rows with the same normalized title contained different skill lists.
+- **Decision:** Create one canonical selectable role per normalized title; combine the unique skills from its source rows; preserve source rows/titles/descriptions for provenance; do not merge genuinely different role titles or explicitly different seniority levels merely because they look similar.
+- **Reported implementation:** 493 CSV rows became 351 consolidated JobRole records; examples include one Full Stack Developer with source rows `[101, 275]` and 15 unique skill entries.
+- **Consequences:** The consolidated requirements represent a dataset-derived role profile, not necessarily every employer's vacancy. Actual job-description-based analysis remains a planned feature.
+
+## ADR-005 — Preserve verified aliases, reject broad category auto-matching
+
+- **Status:** ACCEPTED and REPORTED IMPLEMENTED
+- **Context:** The extractor emits canonical display names while older role data used alternate spellings; broad category inference previously inflated scores.
+- **Decision:** Use a shared skill resolver for verified aliases (for example, `NodeJS` → `Node.js`, `Express` → `Express.js`, `HTML5` → `HTML`, `CSS3` → `CSS`, `REST APIs` → `REST API`). Do not automatically equate related but distinct technologies or mark generic categories as matched based on loose implication.
+- **Consequences:** Generic requirements require data review and cannot silently inflate ATS scores.
+
+## ADR-006 — Use S2 concrete-only scoring denominator with explicit partial status
+
+- **Status:** ACCEPTED and REPORTED IMPLEMENTED
+- **Context:** Some CSV rows contain generic/unverifiable phrases. Counting them in the denominator penalizes candidates for requirements the system cannot evaluate; auto-matching them creates false confidence.
+- **Decision:** Calculate verified skill coverage over concrete, verifiable requirements only. Preserve generic requirements and report their count. If there are no verifiable requirements, return a review-needed status rather than a percentage. If some requirements are excluded, label the result as a verified-skills/partial evaluation rather than an unqualified ATS score.
+- **Consequences:** A 100% result means 100% of the verifiable skill set matched, not that a candidate meets every aspect of a vacancy. This limitation must be visible in the UI and documentation.
+
+## ADR-007 — Keep certifications separate from ATS skill scoring
+
+- **Status:** ACCEPTED and REPORTED IMPLEMENTED
+- **Decision:** CSV certifications are stored separately and are not silently converted into optional skills or scored as technical skill requirements.
+- **Reason:** The source dataset has a Certifications column but no explicit optional-skills column.
+
+## ADR-008 — Preserve historical analysis and role provenance
+
+- **Status:** ACCEPTED and REPORTED IMPLEMENTED
+- **Decision:** Keep historical `Resume.role`, scores, detected/missing skills, AI feedback and timestamps. Add role identity/provenance fields to historical records without silently recalculating old analysis results.
+- **Reported implementation:** 99 historical Resume documents were backfilled with consolidated role provenance; the user clarified that these 99 records are their own analysis history, not 99 customers.
+- **Caveat:** Where old records stored only a title, mapping to a consolidated role is inferred; it does not prove which exact source CSV row was originally selected.
+
+## ADR-009 — Require backups, idempotency and explicit approval for database migrations
+
+- **Status:** ACCEPTED
+- **Decision:** Before destructive or data-changing migrations, verify backups, record pre/post counts, inspect references, provide rollback steps and obtain explicit approval. Prefer additive/idempotent upserts. Test reruns for duplicate creation.
+- **Reported migration evidence:** Prior consolidation report describes pre-migration backups, preserved 351 JobRole IDs, a second idempotent import, and unchanged Resume/User/SavedJob counts. Rollback execution itself has not been reported as tested.
+
+## ADR-010 — Use workspace-level agent governance files
+
+- **Status:** ACCEPTED
+- **Decision:** Maintain `AGENTS.md` as persistent repository rules, `PROJECT_STATE.md` as the current evidence-labelled snapshot, `ROADMAP.md` as the task plan, and this file as the decision log. Reusable procedures live as Agent Skills under `.agents/skills/`.
+- **Reason:** Reduce repeated prompting and context drift while keeping current state, plan, rules and architectural rationale distinct.
+
+## Open decisions
+
+1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate free-tier limitations, provider data-use terms, quotas, reliability and cost before production.
+2. **Actual job-description evaluation model:** OPEN. Define requirement extraction, validation, provenance and scoring semantics before implementation.
+3. **Background processing:** OPEN pending latency/concurrency measurements. Do not add Redis/BullMQ solely as a portfolio decoration.
+4. **Production hosting and storage:** OPEN pending deployment requirements and security review.
+5. **Data-review policy for generic CSV requirements:** OPEN for each priority role. Do not invent missing skills; record provenance for any approved enrichment.
