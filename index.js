@@ -1,6 +1,7 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const path = require("path");
 const fs = require("fs");
 const multer = require("multer");
 const upload = require("./config/multer");
@@ -38,7 +39,9 @@ const productionOrigins = (process.env.CORS_ORIGIN || "")
 const allowedOrigins =
     process.env.NODE_ENV === "production" ? productionOrigins : devOrigins;
 
-connectDB();
+if (process.env.NODE_ENV !== "test" && require.main === module) {
+    connectDB();
+}
 
 app.use(
     cors({
@@ -70,6 +73,22 @@ app.get("/api/test-analyze", (req, res) => {
 });
 
 
+async function safeUnlink(filePath) {
+    if (!filePath || typeof filePath !== "string") return;
+    const resolvedUploadDir = path.resolve(upload.uploadDir);
+    const resolvedTarget = path.resolve(filePath);
+    if (!resolvedTarget.startsWith(resolvedUploadDir + path.sep)) {
+        return;
+    }
+    try {
+        await fs.promises.unlink(resolvedTarget);
+    } catch (err) {
+        if (err && err.code !== "ENOENT") {
+            console.error("Temp file cleanup failed:", err.message);
+        }
+    }
+}
+
 app.post(
     "/api/analyze",
     protect,
@@ -77,7 +96,7 @@ app.post(
         upload.single("resume")(req, res, (err) => {
             if (err instanceof multer.MulterError) {
                 if (err.code === "LIMIT_FILE_SIZE") {
-                    return res.status(400).json({ message: "File size exceeds 5MB limit" });
+                    return res.status(413).json({ message: "File size exceeds 5MB limit" });
                 }
                 return res.status(400).json({ message: err.message });
             } else if (err) {
@@ -89,7 +108,11 @@ app.post(
     async (req, res) => {
         const tempFilePath = req.file?.path;
         try {
-            const { role, roleId, roleKey } = req.body;
+            const { role, roleId, roleKey } = req.body || {};
+
+            if (!req.file || !tempFilePath) {
+                return res.status(400).json({ message: "No resume file uploaded" });
+            }
 
             let selectedRole = null;
             let roleResolutionMethod = "";
@@ -130,12 +153,10 @@ app.post(
                 return res.status(404).json({ message: "Role not found in database" });
             }
 
-            if (!req.file) {
-                return res.status(400).json({ message: "No resume file uploaded" });
-            }
-
             const resolvedRoleTitle = selectedRole.displayTitle || selectedRole.title;
             const resumeText = await extractTextFromPDF(tempFilePath);
+            // Delete temp PDF immediately after text extraction rather than waiting for Gemini/DB
+            await safeUnlink(tempFilePath);
             const resumeSkills = extractSkillsFromText(resumeText);
 
             const result = calculateScore(resumeSkills, selectedRole);
@@ -156,15 +177,19 @@ app.post(
                 const status = error.status || 500;
                 const code = error.code || "AI_FEEDBACK_FAILED";
                 const message = error.message || "AI feedback generation failed";
+                const retryable = Boolean(error.retryable);
                 console.error(`AI ERROR [${status} / ${code}]:`, message);
-                aiError = { status, code, message };
+                aiError = { status, code, message, retryable };
             }
 
-            const userId = req.user._id || req.user;
+            const userId = req.user && (req.user._id || req.user);
+            if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
+                return res.status(401).json({ message: "Authentication required" });
+            }
             const roleSourceRows = Array.isArray(selectedRole.sourceRows) ? selectedRole.sourceRows : [];
             const saved = await Resume.create({
                 user: userId,
-                fileName: req.file.originalname,
+                fileName: upload.sanitizeOriginalFilename(req.file.originalname),
                 detectedSkills: resumeSkills,
                 matchScore: result.matchScore,
                 scoreDisplay: result.scoreDisplay,
@@ -188,6 +213,7 @@ app.post(
                 recommendedJobs
             });
             res.json({
+                _id: saved._id,
                 matchScore: result.matchScore,
                 scoreDisplay: result.scoreDisplay,
                 evaluationStatus: result.evaluationStatus,
@@ -215,20 +241,17 @@ app.post(
             });
         } catch (error) {
             console.log("ANALYZE ERROR:", error.message || error);
-            const isClientError = error.message && (
-                error.message.includes("PDF") ||
-                error.message.includes("signature") ||
-                error.message.includes("Corrupt")
-            );
+            const isClientError = error instanceof extractTextFromPDF.PdfValidationError ||
+                (error.message && (
+                    error.message.includes("PDF") ||
+                    error.message.includes("signature") ||
+                    error.message.includes("Corrupt")
+                ));
             res.status(isClientError ? 400 : 500).json({
                 message: isClientError ? error.message : "Resume analysis failed"
             });
         } finally {
-            if (tempFilePath && fs.existsSync(tempFilePath)) {
-                fs.unlink(tempFilePath, (unlinkErr) => {
-                    if (unlinkErr) console.error("Temp file cleanup failed:", unlinkErr);
-                });
-            }
+            await safeUnlink(tempFilePath);
         }
     }
 );
@@ -236,24 +259,50 @@ app.post(
 
 app.get("/api/resumes", protect, async (req, res) => {
     try {
-        const userId = req.user._id || req.user;
+        const userId = req.user && (req.user._id || req.user);
+        if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
+            return res.status(401).json({ message: "Authentication required" });
+        }
         const resumes = await Resume.find({ user: userId }).sort({
             createdAt: -1,
         });
 
         res.json(resumes);
     } catch (err) {
-        console.error("Fetch resumes error:", err);
+        console.error("Fetch resumes error:", err.message);
         res.status(500).json({ message: "Failed to fetch resumes" });
     }
 });
 
+app.get("/api/resumes/:id", protect, async (req, res) => {
+    try {
+        const userId = req.user && (req.user._id || req.user);
+        if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
+            return res.status(401).json({ message: "Authentication required" });
+        }
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: "Invalid resume ID format" });
+        }
+        const resume = await Resume.findOne({ _id: id, user: userId });
+        if (!resume) {
+            return res.status(404).json({ message: "Resume analysis not found or unauthorized" });
+        }
+        return res.json(resume);
+    } catch (err) {
+        console.error("Fetch resume detail error:", err.message);
+        return res.status(500).json({ message: "Failed to fetch resume analysis" });
+    }
+});
 
 app.get("/api/protected", protect, (req, res) => {
     res.json({ message: "Protected data accessed", user: req.user });
 });
 
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`🚀 Server running on port ${PORT}`);
+    });
+}
 
-app.listen(PORT, () => {
-    console.log(`🚀 Server running on port ${PORT}`);
-});
+module.exports = app;

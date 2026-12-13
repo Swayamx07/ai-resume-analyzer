@@ -3,8 +3,7 @@ import { LayoutDashboard, FileText, Briefcase, History } from "lucide-react";
 
 function DashboardLayout() {
     const navigate = useNavigate();
-    const token = localStorage.getItem("token");
-    const user = JSON.parse(localStorage.getItem("user"));
+    const user = JSON.parse(localStorage.getItem("user") || "null");
 
 
     const handleLogout = () => {

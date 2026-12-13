@@ -81,9 +81,11 @@ module.exports = {
 
   tailwind: "Tailwind CSS",
   tailwindcss: "Tailwind CSS",
+  "tailwind css": "Tailwind CSS",
 
   materialui: "Material UI",
   mui: "Material UI",
+  "material ui": "Material UI",
 
   jquery: "jQuery",
 
@@ -96,6 +98,7 @@ module.exports = {
   babel: "Babel",
 
   responsive: "Responsive Design",
+  "responsive design": "Responsive Design",
 
   figma: "Figma",
 
@@ -124,6 +127,11 @@ module.exports = {
   springboot: "Spring Boot",
   "spring boot": "Spring Boot",
 
+  j2ee: "J2EE",
+  junit: "JUnit",
+  maven: "Maven",
+  gradle: "Gradle",
+
   laravel: "Laravel",
 
   aspnet: "ASP.NET",
@@ -139,6 +147,7 @@ module.exports = {
   "rest apis": "REST API",
   restful: "REST API",
   "restful api": "REST API",
+  "restful services": "REST API",
 
   websocket: "WebSocket",
 
@@ -166,6 +175,7 @@ module.exports = {
   sqlite: "SQLite",
 
   oracle: "Oracle DB",
+  "oracle db": "Oracle DB",
 
   cassandra: "Cassandra",
 
@@ -178,6 +188,7 @@ module.exports = {
   aws: "AWS",
   azure: "Azure",
   gcp: "Google Cloud",
+  "google cloud": "Google Cloud",
 
   docker: "Docker",
 
@@ -187,6 +198,9 @@ module.exports = {
   jenkins: "Jenkins",
 
   terraform: "Terraform",
+  ansible: "Ansible",
+  cloudformation: "CloudFormation",
+  "arm templates": "ARM Templates",
 
   nginx: "NGINX",
 
@@ -223,10 +237,13 @@ module.exports = {
   // =========================
 
   ai: "Artificial Intelligence",
+  "artificial intelligence": "Artificial Intelligence",
 
   ml: "Machine Learning",
+  "machine learning": "Machine Learning",
 
   deeplearning: "Deep Learning",
+  "deep learning": "Deep Learning",
 
   tensorflow: "TensorFlow",
 
@@ -243,12 +260,22 @@ module.exports = {
   scikit: "Scikit-learn",
 
   sklearn: "Scikit-learn",
+  "scikit-learn": "Scikit-learn",
 
   nlp: "NLP",
+  "natural language processing": "NLP",
+  "computer vision": "Computer Vision",
+  "data science": "Data Science",
+  "data wrangling": "Data Wrangling",
+  statistics: "Statistics",
+  etl: "ETL",
+  hadoop: "Hadoop",
+  spark: "Spark",
 
   llm: "LLM",
 
   huggingface: "Hugging Face",
+  "hugging face": "Hugging Face",
 
   langchain: "LangChain",
 
@@ -259,8 +286,10 @@ module.exports = {
   cybersecurity: "Cybersecurity",
 
   ethicalhacking: "Ethical Hacking",
+  "ethical hacking": "Ethical Hacking",
 
   penetrationtesting: "Penetration Testing",
+  "penetration testing": "Penetration Testing",
 
   kali: "Kali Linux",
 
@@ -277,6 +306,7 @@ module.exports = {
   ios: "iOS",
 
   reactnative: "React Native",
+  "react native": "React Native",
 
   flutter: "Flutter",
 
@@ -336,18 +366,22 @@ module.exports = {
   excel: "Excel",
 
   powerbi: "Power BI",
+  "power bi": "Power BI",
 
   tableau: "Tableau",
 
   jira: "Jira",
 
   agile: "Agile",
+  "agile methodologies": "Agile",
 
   scrum: "Scrum",
 
   seo: "SEO",
+  "search engine optimization": "SEO",
 
   uiux: "UI/UX",
+  "ui/ux": "UI/UX",
 
   ui: "UI Design",
 
@@ -364,6 +398,7 @@ module.exports = {
   dsa: "Data Structures and Algorithms",
 
   oops: "OOP",
+  oop: "OOP",
 
   "operating systems": "Operating Systems",
   "operating system": "Operating Systems",
@@ -372,5 +407,6 @@ module.exports = {
   dbms: "DBMS",
 
   cn: "Computer Networks",
+  "computer networks": "Computer Networks",
 
 };

@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const router = express.Router();
 const protect = require("../middleware/authMiddleware");
 const recommendJobs = require("../utils/recommendJobs");
@@ -36,19 +37,25 @@ router.get("/", async (req, res) => {
 router.get("/by-key/:roleKey", async (req, res) => {
     try {
         const roleKey = String(req.params.roleKey || "").trim().toLowerCase();
+        if (!roleKey || roleKey.length > 120) {
+            return res.status(400).json({ message: "Invalid role key" });
+        }
         const role = await JobRole.findOne({ roleKey }).lean();
         if (!role) {
             return res.status(404).json({ message: "Role not found" });
         }
-        res.json(role);
+        return res.json(role);
     } catch (err) {
-        res.status(500).json({ message: "Failed to fetch role details" });
+        return res.status(500).json({ message: "Failed to fetch role details" });
     }
 });
 
 router.get("/recommend", protect, async (req, res) => {
     try {
-        const userId = req.user._id || req.user;
+        const userId = req.user && (req.user._id || req.user);
+        if (!userId || !mongoose.Types.ObjectId.isValid(String(userId))) {
+            return res.status(401).json({ message: "Authentication required" });
+        }
         const latestResume = await Resume.findOne({ user: userId })
             .sort({ createdAt: -1 });
 
@@ -57,11 +64,11 @@ router.get("/recommend", protect, async (req, res) => {
         }
 
         const jobs = await recommendJobs(latestResume.detectedSkills);
-        res.json(jobs);
+        return res.json(jobs);
 
     } catch (error) {
-        console.error("Job recommendation error:", error);
-        res.status(500).json({ message: "Failed to recommend jobs" });
+        console.error("Job recommendation error:", error.message);
+        return res.status(500).json({ message: "Failed to recommend jobs" });
     }
 });
 

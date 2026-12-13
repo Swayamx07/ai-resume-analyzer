@@ -70,6 +70,20 @@
 - **Decision:** Maintain `AGENTS.md` as persistent repository rules, `PROJECT_STATE.md` as the current evidence-labelled snapshot, `ROADMAP.md` as the task plan, and this file as the decision log. Reusable procedures live as Agent Skills under `.agents/skills/`.
 - **Reason:** Reduce repeated prompting and context drift while keeping current state, plan, rules and architectural rationale distinct.
 
+## ADR-011 — Isolate PDF temp uploads in OS temp storage and unlink pre-LLM
+
+- **Status:** ACCEPTED and VERIFIED (`P1-03`)
+- **Context:** Keeping temporary uploaded resumes inside workspace `uploads/` during 30s+ LLM requests risked disk accumulation and accidental exposure.
+- **Decision:** Store Multer temp uploads in an isolated OS temp directory (`os.tmpdir()/ai-resume-analyzer-uploads`, configurable via `UPLOAD_TEMP_DIR`) with purely cryptographic filenames, enforce byte-0 `%PDF-x.y` headers, 20-page / 5 MB / 200k-char / 10s-timeout limits, and await `safeUnlink` immediately after text extraction before calling Gemini.
+- **Consequences:** Temp PDFs exist on disk only for milliseconds during extraction and never reside in web-served paths.
+
+## ADR-012 — Use Node built-in `node:test` with isolated test DBs and mocked Gemini
+
+- **Status:** ACCEPTED and VERIFIED (`P1-02`–`P1-07`)
+- **Context:** The owner's live `ai-resume-analyzer` MongoDB holds 99 personal `Resume` records and free-tier Gemini calls must avoid unnecessary quota spend.
+- **Decision:** Use Node's native `node:test` + `node:assert` runner (`npm test` / `npm run test:integration`) without adding third-party test frameworks, running integration suites strictly against isolated `ai-resume-analyzer-test-*` databases and mocked Gemini clients.
+- **Consequences:** Zero extra dependencies, zero owner-data risk, and zero API spend during CI/regression runs.
+
 ## Open decisions
 
 1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate free-tier limitations, provider data-use terms, quotas, reliability and cost before production.

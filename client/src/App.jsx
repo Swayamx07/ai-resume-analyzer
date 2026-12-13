@@ -12,15 +12,17 @@ import Analyze from "./pages/Analyze";
 import Jobs from "./pages/Jobs";
 import History from "./pages/History";
 
+const MotionDiv = motion.div;
+
 const PageWrapper = ({ children }) => (
-  <motion.div
+  <MotionDiv
     initial={{ opacity: 0, y: 10 }}
     animate={{ opacity: 1, y: 0 }}
     exit={{ opacity: 0, y: -10 }}
     transition={{ duration: 0.25, ease: "easeOut" }}
   >
     {children}
-  </motion.div>
+  </MotionDiv>
 );
 
 function AppRoutes() {

@@ -8,7 +8,9 @@ export default function Analyze() {
     const [role, setRole] = useState("");
     const [selectedJob, setSelectedJob] = useState(null);
     const [jobRoles, setJobRoles] = useState([]);
+    const [rolesError, setRolesError] = useState("");
     const [loading, setLoading] = useState(false);
+    const [submitError, setSubmitError] = useState("");
     const [result, setResult] = useState(null);
     const [search, setSearch] = useState("");
 
@@ -20,10 +22,12 @@ export default function Analyze() {
     useEffect(() => {
         const fetchRoles = async () => {
             try {
+                setRolesError("");
                 const res = await API.get("/jobs");
-                setJobRoles(res.data);
+                setJobRoles(Array.isArray(res.data) ? res.data : []);
             } catch (err) {
-                console.log(err);
+                console.error("Failed to fetch job roles:", err);
+                setRolesError("Could not load job roles. Please refresh or check backend connectivity.");
             }
         };
 
@@ -31,8 +35,10 @@ export default function Analyze() {
     }, []);
 
     const handleSubmit = async () => {
-
-        if (!file || !role) return;
+        if (!file || !role) {
+            setSubmitError("Please upload a PDF resume and select a target job role before analyzing.");
+            return;
+        }
 
         const formData = new FormData();
         formData.append("resume", file);
@@ -45,17 +51,21 @@ export default function Analyze() {
         }
 
         setLoading(true);
+        setSubmitError("");
         setResult(null);
 
         try {
             const res = await API.post("/analyze", formData);
             setResult(res.data);
         } catch (err) {
-            console.log(err);
+            const msg = err?.response?.data?.message || "Resume analysis failed. Please verify your PDF and try again.";
+            setSubmitError(msg);
+        } finally {
+            setLoading(false);
         }
-
-        setLoading(false);
     };
+
+    const hasAiFeedback = Boolean(result?.aiFeedback && result.aiFeedback.summary);
 
     return (
         <div className="relative min-h-screen px-6 py-8">
@@ -76,7 +86,7 @@ export default function Analyze() {
                     </h1>
 
                     <p className="text-gray-400 text-lg max-w-3xl mx-auto">
-                        Upload resume → get ATS score → improve skills → discover real jobs
+                        Upload resume → get deterministic ATS score → review skill gaps → discover jobs
                     </p>
 
                 </div>
@@ -96,7 +106,10 @@ export default function Analyze() {
                     <input
                         type="file"
                         accept=".pdf"
-                        onChange={(e) => setFile(e.target.files[0])}
+                        onChange={(e) => {
+                            setFile(e.target.files[0] || null);
+                            setSubmitError("");
+                        }}
                         className="
                             w-full
                             p-3
@@ -123,6 +136,12 @@ export default function Analyze() {
                         "
                     />
 
+                    {rolesError && (
+                        <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                            {rolesError}
+                        </div>
+                    )}
+
                     {/* ROLE LIST */}
                     <div className="
                         max-h-52
@@ -144,6 +163,7 @@ export default function Analyze() {
                                         setSelectedJob(job);
                                         setRole(label);
                                         setSearch(label);
+                                        setSubmitError("");
                                     }}
                                     className={`
                                         px-4
@@ -179,29 +199,39 @@ export default function Analyze() {
                         </p>
                     )}
 
+                    {submitError && (
+                        <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                            {submitError}
+                        </div>
+                    )}
+
                     {/* BUTTON */}
                     <button
+                        type="button"
                         onClick={handleSubmit}
+                        disabled={loading}
                         className="
                             w-full
                             py-3
                             rounded-xl
                             bg-blue-600
                             hover:bg-blue-500
+                            disabled:opacity-60
+                            disabled:cursor-not-allowed
                             transition
                             font-medium
                             text-white
                         "
                     >
-                        {loading ? "Analyzing Resume..." : "Analyze Resume"}
+                        {loading ? "Analyzing Resume & Generating AI Feedback..." : "Analyze Resume"}
                     </button>
 
                 </div>
 
                 {/* LOADING */}
                 {loading && (
-                    <div className="mt-12 text-center text-gray-400 animate-pulse">
-                        AI is analyzing your resume...
+                    <div role="status" className="mt-12 text-center text-gray-400 animate-pulse">
+                        Extracting skills, scoring requirements, and generating AI feedback...
                     </div>
                 )}
 
@@ -281,36 +311,84 @@ export default function Analyze() {
 
                         </div>
 
-                        {/* GRID */}
-                        <div className="grid md:grid-cols-2 gap-6">
+                        {/* DEGRADED AI MODE BANNER */}
+                        {!hasAiFeedback && (
+                            <div
+                                role="alert"
+                                className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+                            >
+                                <div className="space-y-1">
+                                    <h3 className="text-base font-semibold text-amber-300">
+                                        AI Feedback Unavailable (Deterministic ATS Score Saved)
+                                    </h3>
+                                    <p className="text-sm text-amber-100/80">
+                                        {result.aiError?.message || "Gemini feedback could not be generated for this request. Your deterministic ATS score and detected skills remain valid."}
+                                    </p>
+                                </div>
+                                {file && role && (
+                                    <button
+                                        type="button"
+                                        onClick={handleSubmit}
+                                        disabled={loading}
+                                        className="shrink-0 px-4 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 text-sm font-medium transition disabled:opacity-60"
+                                    >
+                                        Retry AI Feedback
+                                    </button>
+                                )}
+                            </div>
+                        )}
 
-                            <Card title="Summary">
-                                {result.aiFeedback?.summary}
-                            </Card>
+                        {/* DETERMINISTIC SKILLS GRID */}
+                        <div className="grid md:grid-cols-2 gap-6">
 
                             <SkillsCard
                                 title="Detected Skills"
                                 color="blue"
                                 data={result.detectedSkills}
+                                emptyText="No matching technical skills detected."
                             />
 
                             <SkillsCard
-                                title="Strengths"
-                                color="green"
-                                data={result.aiFeedback?.strengths}
-                            />
-
-                            <SkillsCard
-                                title="Missing Skills"
+                                title="Missing Verifiable Skills"
                                 color="red"
-                                data={result.aiFeedback?.missingSkills}
+                                data={result.missingSkills}
+                                emptyText={
+                                    result.evaluationStatus === "NEEDS_REVIEW"
+                                        ? "Role requirements need review before listing missing technical skills."
+                                        : "No missing verifiable technical skills."
+                                }
                             />
-
-                            <Card title="Career Advice">
-                                {result.aiFeedback?.careerAdvice}
-                            </Card>
 
                         </div>
+
+                        {/* AI FEEDBACK GRID (only when valid AI output is present) */}
+                        {hasAiFeedback && (
+                            <div className="grid md:grid-cols-2 gap-6">
+
+                                <Card title="AI Summary">
+                                    {result.aiFeedback.summary}
+                                </Card>
+
+                                <Card title="Career Advice">
+                                    {result.aiFeedback.careerAdvice}
+                                </Card>
+
+                                <SkillsCard
+                                    title="AI Highlighted Strengths"
+                                    color="green"
+                                    data={result.aiFeedback.strengths}
+                                    emptyText="No additional strengths listed."
+                                />
+
+                                <SkillsCard
+                                    title="Actionable Suggestions"
+                                    color="blue"
+                                    data={result.aiFeedback.suggestions}
+                                    emptyText="No suggestions listed."
+                                />
+
+                            </div>
+                        )}
 
                     </div>
                 )}
@@ -340,13 +418,15 @@ function Card({ title, children }) {
     );
 }
 
-function SkillsCard({ title, data, color }) {
+function SkillsCard({ title, data, color, emptyText }) {
 
     const colors = {
         blue: "bg-blue-500/10 text-blue-400 border-blue-500/20",
         green: "bg-green-500/10 text-green-400 border-green-500/20",
         red: "bg-red-500/10 text-red-400 border-red-500/20"
     };
+
+    const items = Array.isArray(data) ? data : [];
 
     return (
         <div className="
@@ -360,25 +440,29 @@ function SkillsCard({ title, data, color }) {
                 {title}
             </h3>
 
-            <div className="flex flex-wrap gap-2">
+            {items.length === 0 ? (
+                <p className="text-sm text-gray-500">{emptyText || "None"}</p>
+            ) : (
+                <div className="flex flex-wrap gap-2">
 
-                {data?.map((item, i) => (
-                    <span
-                        key={i}
-                        className={`
-                            px-3
-                            py-1
-                            text-sm
-                            border
-                            rounded-full
-                            ${colors[color]}
-                        `}
-                    >
-                        {item}
-                    </span>
-                ))}
+                    {items.map((item, i) => (
+                        <span
+                            key={i}
+                            className={`
+                                px-3
+                                py-1
+                                text-sm
+                                border
+                                rounded-full
+                                ${colors[color]}
+                            `}
+                        >
+                            {item}
+                        </span>
+                    ))}
 
-            </div>
+                </div>
+            )}
 
         </div>
     );
