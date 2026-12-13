@@ -6,14 +6,16 @@ export default function Analyze() {
 
     const [file, setFile] = useState(null);
     const [role, setRole] = useState("");
+    const [selectedJob, setSelectedJob] = useState(null);
     const [jobRoles, setJobRoles] = useState([]);
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
     const [search, setSearch] = useState("");
 
-    const filteredRoles = jobRoles.filter((job) =>
-        job.title.toLowerCase().includes(search.toLowerCase())
-    );
+    const filteredRoles = jobRoles.filter((job) => {
+        const displayName = (job.displayTitle || job.title || "").toLowerCase();
+        return displayName.includes(search.toLowerCase());
+    });
 
     useEffect(() => {
         const fetchRoles = async () => {
@@ -34,7 +36,13 @@ export default function Analyze() {
 
         const formData = new FormData();
         formData.append("resume", file);
-        formData.append("role", role);
+        formData.append("role", selectedJob?.displayTitle || selectedJob?.title || role);
+        if (selectedJob?._id) {
+            formData.append("roleId", selectedJob._id);
+        }
+        if (selectedJob?.roleKey) {
+            formData.append("roleKey", selectedJob.roleKey);
+        }
 
         setLoading(true);
         setResult(null);
@@ -124,25 +132,43 @@ export default function Analyze() {
                         bg-[#0b0b0f]
                     ">
 
-                        {filteredRoles.map((job) => (
-                            <div
-                                key={job._id}
-                                onClick={() => {
-                                    setRole(job.title);
-                                    setSearch(job.title);
-                                }}
-                                className="
-                                    px-4
-                                    py-3
-                                    cursor-pointer
-                                    hover:bg-white/5
-                                    text-sm
-                                    transition
-                                "
-                            >
-                                {job.title}
-                            </div>
-                        ))}
+                        {filteredRoles.map((job) => {
+                            const label = job.displayTitle || job.title;
+                            const isSelected = selectedJob?._id
+                                ? selectedJob._id === job._id
+                                : role === label;
+                            return (
+                                <div
+                                    key={job._id || job.roleKey || label}
+                                    onClick={() => {
+                                        setSelectedJob(job);
+                                        setRole(label);
+                                        setSearch(label);
+                                    }}
+                                    className={`
+                                        px-4
+                                        py-3
+                                        cursor-pointer
+                                        hover:bg-white/5
+                                        text-sm
+                                        transition
+                                        flex items-center justify-between gap-2
+                                        ${isSelected ? "bg-blue-500/15 text-blue-300" : ""}
+                                    `}
+                                >
+                                    <span>{label}</span>
+                                    {job.canReliablyEvaluate === false ? (
+                                        <span className="text-xs text-amber-400">
+                                            Needs review
+                                        </span>
+                                    ) : typeof job.verifiableSkillCount === "number" ? (
+                                        <span className="text-xs text-gray-500">
+                                            {job.verifiableSkillCount} verified skills
+                                        </span>
+                                    ) : null}
+                                </div>
+                            );
+                        })}
 
                     </div>
 
@@ -193,26 +219,65 @@ export default function Analyze() {
                         ">
 
                             <p className="text-gray-400 text-sm">
-                                ATS Match Score
+                                {result.evaluationStatus === "PARTIAL_EVALUATION"
+                                    ? "Verified Skills Match (Partial Evaluation)"
+                                    : "ATS Match Score"}
                             </p>
 
-                            <h2 className="text-6xl font-bold mt-3 text-blue-500">
-                                {result.matchScore}%
-                            </h2>
+                            {result.canReliablyEvaluate === false || result.evaluationStatus === "NEEDS_REVIEW" ? (
+                                <div className="mt-4 space-y-2">
+                                    <h2 className="text-3xl md:text-4xl font-bold text-amber-400">
+                                        Requirements need review
+                                    </h2>
+                                    <p className="text-sm text-gray-400 max-w-xl mx-auto">
+                                        This role has zero verifiable technical skills; generic requirements
+                                        {result.unverifiableRequirements?.length > 0
+                                            ? ` (${result.unverifiableRequirements.join(", ")})`
+                                            : ""}
+                                        {" "}cannot be reliably evaluated with keyword matching.
+                                    </p>
+                                </div>
+                            ) : (
+                                <>
+                                    <h2 className="text-6xl font-bold mt-3 text-blue-500">
+                                        {result.matchScore}%
+                                    </h2>
+                                    {result.evaluationStatus === "PARTIAL_EVALUATION" && (
+                                        <p className="text-sm text-amber-300 mt-1 font-medium">
+                                            Verified skills only — partial evaluation
+                                        </p>
+                                    )}
 
-                            <div className="
-                                w-full
-                                bg-white/10
-                                h-2
-                                rounded-full
-                                mt-5
-                                overflow-hidden
-                            ">
-                                <div
-                                    className="bg-blue-500 h-full"
-                                    style={{ width: `${result.matchScore}%` }}
-                                />
-                            </div>
+                                    <div className="
+                                        w-full
+                                        bg-white/10
+                                        h-2
+                                        rounded-full
+                                        mt-5
+                                        overflow-hidden
+                                    ">
+                                        <div
+                                            className="bg-blue-500 h-full"
+                                            style={{ width: `${result.matchScore}%` }}
+                                        />
+                                    </div>
+
+                                    {typeof result.verifiableSkillCount === "number" && (
+                                        <p className="text-xs text-gray-400 mt-3">
+                                            {result.matchedVerifiableCount ?? 0} of {result.verifiableSkillCount} verifiable skills matched
+                                            {result.unverifiableCount > 0
+                                                ? ` · ${result.unverifiableCount} unverifiable requirement(s) excluded from score`
+                                                : ""}
+                                        </p>
+                                    )}
+
+                                    {result.needsDataReview && result.unverifiableRequirements?.length > 0 && (
+                                        <p className="text-xs text-amber-400/90 mt-2">
+                                            Unverifiable requirements needing review: {result.unverifiableRequirements.join(", ")}
+                                        </p>
+                                    )}
+                                </>
+                            )}
 
                         </div>
 

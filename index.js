@@ -15,9 +15,11 @@ const recommendJobs = require("./utils/recommendJobs");
 const axios = require("axios");
 
 
+const mongoose = require("mongoose");
 const Resume = require("./models/Resume");
 const JobRole = require("./models/JobRole");
 const protect = require("./middleware/authMiddleware");
+const { normalizeTitleForGrouping } = require("./utils/jobRoleNormalizer");
 
 const authRoutes = require("./routes/authRoutes");
 const jobRoutes = require("./routes/jobRoutes");
@@ -87,9 +89,42 @@ app.post(
     async (req, res) => {
         const tempFilePath = req.file?.path;
         try {
-            const { role } = req.body;
+            const { role, roleId, roleKey } = req.body;
 
-            const selectedRole = await JobRole.findOne({ title: role });
+            let selectedRole = null;
+            let roleResolutionMethod = "";
+            let legacyRoleInferred = false;
+
+            if (roleId && mongoose.Types.ObjectId.isValid(roleId)) {
+                selectedRole = await JobRole.findById(roleId);
+                if (selectedRole) {
+                    roleResolutionMethod = "direct_id";
+                }
+            }
+
+            if (!selectedRole && roleKey && typeof roleKey === "string") {
+                selectedRole = await JobRole.findOne({ roleKey: roleKey.trim() });
+                if (selectedRole) {
+                    roleResolutionMethod = "direct_key";
+                }
+            }
+
+            if (!selectedRole && role && typeof role === "string") {
+                const trimmedRole = role.trim();
+                const normalizedLookup = normalizeTitleForGrouping(trimmedRole);
+                selectedRole = await JobRole.findOne({
+                    $or: [
+                        { normalizedTitle: normalizedLookup },
+                        { displayTitle: trimmedRole },
+                        { title: trimmedRole },
+                        { sourceTitles: trimmedRole }
+                    ]
+                });
+                if (selectedRole) {
+                    roleResolutionMethod = "inferred_from_legacy_title";
+                    legacyRoleInferred = true;
+                }
+            }
 
             if (!selectedRole) {
                 return res.status(404).json({ message: "Role not found in database" });
@@ -99,6 +134,7 @@ app.post(
                 return res.status(400).json({ message: "No resume file uploaded" });
             }
 
+            const resolvedRoleTitle = selectedRole.displayTitle || selectedRole.title;
             const resumeText = await extractTextFromPDF(tempFilePath);
             const resumeSkills = extractSkillsFromText(resumeText);
 
@@ -113,30 +149,66 @@ app.post(
             }
 
             let aiFeedback = null;
+            let aiError = null;
             try {
-                aiFeedback = await generateFeedback(resumeText, role);
+                aiFeedback = await generateFeedback(resumeText, resolvedRoleTitle);
             } catch (error) {
-                console.log("AI ERROR:", error.message);
+                const status = error.status || 500;
+                const code = error.code || "AI_FEEDBACK_FAILED";
+                const message = error.message || "AI feedback generation failed";
+                console.error(`AI ERROR [${status} / ${code}]:`, message);
+                aiError = { status, code, message };
             }
 
             const userId = req.user._id || req.user;
+            const roleSourceRows = Array.isArray(selectedRole.sourceRows) ? selectedRole.sourceRows : [];
             const saved = await Resume.create({
                 user: userId,
                 fileName: req.file.originalname,
                 detectedSkills: resumeSkills,
                 matchScore: result.matchScore,
-                role,
+                scoreDisplay: result.scoreDisplay,
+                evaluationStatus: result.evaluationStatus,
+                verifiableSkillCount: result.verifiableSkillCount,
+                totalRequirementsCount: result.totalRequirementsCount,
+                unverifiableCount: result.unverifiableCount,
+                needsDataReview: result.needsDataReview,
+                canReliablyEvaluate: result.canReliablyEvaluate,
+                unverifiableRequirements: result.unverifiableRequirements,
+                role: resolvedRoleTitle,
+                roleId: selectedRole._id,
+                roleKey: selectedRole.roleKey || "",
+                roleSourceRows,
+                roleResolutionMethod,
+                legacyRoleInferred,
                 missingSkills: result.missingSkills,
-                aiFeedback,
+                ...(aiFeedback ? { aiFeedback } : {}),
                 structureScore: sectionAnalysis.structureScore,
                 sectionDetails: sectionAnalysis.sections,
                 recommendedJobs
             });
             res.json({
                 matchScore: result.matchScore,
+                scoreDisplay: result.scoreDisplay,
+                evaluationStatus: result.evaluationStatus,
+                verifiableSkillCount: result.verifiableSkillCount,
+                matchedVerifiableCount: result.matchedVerifiableCount,
+                totalRequirementsCount: result.totalRequirementsCount,
+                unverifiableCount: result.unverifiableCount,
+                needsDataReview: result.needsDataReview,
+                canReliablyEvaluate: result.canReliablyEvaluate,
+                unverifiableRequirements: result.unverifiableRequirements,
+                role: resolvedRoleTitle,
+                roleId: selectedRole._id,
+                roleKey: selectedRole.roleKey || "",
+                roleSourceRows,
+                roleResolutionMethod,
+                legacyRoleInferred,
+                certifications: Array.isArray(selectedRole.certifications) ? selectedRole.certifications : [],
                 detectedSkills: resumeSkills,
                 missingSkills: result.missingSkills,
                 aiFeedback,
+                ...(aiError ? { aiError } : {}),
                 structureScore: sectionAnalysis.structureScore,
                 sectionDetails: sectionAnalysis.sections,
                 recommendedJobs

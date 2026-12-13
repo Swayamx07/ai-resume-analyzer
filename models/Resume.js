@@ -10,7 +10,59 @@ const resumeSchema = new mongoose.Schema(
 
         matchScore: Number,
 
+        scoreDisplay: String,
+
+        evaluationStatus: {
+            type: String,
+            enum: ["COMPLETE_EVALUATION", "PARTIAL_EVALUATION", "NEEDS_REVIEW"],
+            default: "COMPLETE_EVALUATION"
+        },
+
+        verifiableSkillCount: Number,
+
+        totalRequirementsCount: Number,
+
+        unverifiableCount: Number,
+
+        needsDataReview: {
+            type: Boolean,
+            default: false
+        },
+
+        canReliablyEvaluate: {
+            type: Boolean,
+            default: true
+        },
+
+        unverifiableRequirements: {
+            type: [String],
+            default: []
+        },
+
         role: String,
+
+        roleId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "JobRole"
+        },
+
+        roleKey: String,
+
+        roleSourceRows: {
+            type: [Number],
+            default: []
+        },
+
+        roleResolutionMethod: {
+            type: String,
+            enum: ["direct_id", "direct_key", "inferred_from_legacy_title", ""],
+            default: ""
+        },
+
+        legacyRoleInferred: {
+            type: Boolean,
+            default: false
+        },
 
         missingSkills: [String],
 
@@ -52,4 +104,3 @@ const resumeSchema = new mongoose.Schema(
 );
 
 module.exports = mongoose.model("Resume", resumeSchema);
-

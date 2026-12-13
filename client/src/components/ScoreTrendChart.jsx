@@ -13,6 +13,7 @@ import {
 function ScoreTrendChart({ resumes }) {
     const chartData = [...resumes]
         .reverse()
+        .filter((r) => r.matchScore !== null && r.matchScore !== undefined && r.evaluationStatus !== "NEEDS_REVIEW" && r.canReliablyEvaluate !== false)
         .map((r, index) => ({
             id: index + 1,
             score: Number(r.matchScore),
@@ -47,7 +48,7 @@ function ScoreTrendChart({ resumes }) {
                 <div className="text-right">
                     <p className="text-xs text-slate-500">Latest Score</p>
                     <p className="text-2xl font-bold text-blue-400">
-                        {chartData[chartData.length - 1]?.score || 0}%
+                        {chartData.length > 0 ? `${chartData[chartData.length - 1].score}%` : "N/A"}
                     </p>
                 </div>
             </div>

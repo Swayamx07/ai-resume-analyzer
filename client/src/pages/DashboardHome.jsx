@@ -20,10 +20,16 @@ function DashboardHome() {
                 const resumesRes = await API.get("/resumes");
                 const resumesData = resumesRes.data;
 
+                const latest = resumesData[0];
+                const isLatestReviewOnly =
+                    latest && (latest.evaluationStatus === "NEEDS_REVIEW" || latest.canReliablyEvaluate === false || latest.matchScore === null);
+
                 setStats((prev) => ({
                     ...prev,
                     resumeCount: resumesData.length,
-                    latestScore: resumesData[0]?.matchScore || 0,
+                    latestScore: isLatestReviewOnly
+                        ? "Needs review"
+                        : `${latest?.matchScore ?? 0}%`,
                 }));
 
             } catch (err) {
@@ -84,7 +90,7 @@ function DashboardHome() {
 
                 <StatCard
                     title="Latest ATS Score"
-                    value={`${stats.latestScore}%`}
+                    value={stats.latestScore}
                     color="text-green-400"
                 />
 

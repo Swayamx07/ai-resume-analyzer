@@ -18,7 +18,19 @@ function ResumeHistoryTable({ resumes }) {
                             <tr key={i} className="border-b border-slate-800">
                                 <td className="py-3">{r.fileName}</td>
                                 <td>{r.role}</td>
-                                <td className="text-green-400 font-medium">{r.matchScore}%</td>
+                                <td className={
+                                    r.evaluationStatus === "NEEDS_REVIEW" || r.canReliablyEvaluate === false
+                                        ? "text-amber-400 font-medium"
+                                        : r.evaluationStatus === "PARTIAL_EVALUATION"
+                                            ? "text-blue-400 font-medium"
+                                            : "text-green-400 font-medium"
+                                }>
+                                    {r.evaluationStatus === "NEEDS_REVIEW" || r.canReliablyEvaluate === false
+                                        ? "Requirements need review"
+                                        : r.evaluationStatus === "PARTIAL_EVALUATION"
+                                            ? `${r.matchScore}% (Verified only · ${r.unverifiableCount ?? r.unverifiableRequirements?.length ?? 0} unverified)`
+                                            : `${r.matchScore}%`}
+                                </td>
                                 <td className="text-slate-400">
                                     {new Date(r.createdAt).toLocaleDateString()}
                                 </td>
