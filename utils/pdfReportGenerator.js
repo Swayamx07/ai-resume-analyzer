@@ -1,0 +1,191 @@
+/**
+ * Pure-JavaScript multi-page PDF 1.4 report builder (zero external dependencies).
+ * Generates deterministic, downloadable per-user ATS analysis reports in memory.
+ */
+
+function toAsciiSafe(text) {
+    return String(text || "")
+        .replace(/[^\x20-\x7E]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function escapePdfText(text) {
+    return text
+        .replace(/\\/g, "\\\\")
+        .replace(/\(/g, "\\(")
+        .replace(/\)/g, "\\)");
+}
+
+function wrapLine(text, maxChars = 86) {
+    const clean = toAsciiSafe(text);
+    if (!clean) return [""];
+    const words = clean.split(" ");
+    const lines = [];
+    let current = "";
+    for (const word of words) {
+        if (!current) {
+            current = word;
+        } else if (current.length + 1 + word.length <= maxChars) {
+            current += " " + word;
+        } else {
+            lines.push(current);
+            current = word;
+        }
+    }
+    if (current) lines.push(current);
+    return lines;
+}
+
+function buildMultiPagePdfBuffer(reportLines) {
+    const LINES_PER_PAGE = 46;
+    const pages = [];
+    for (let i = 0; i < reportLines.length; i += LINES_PER_PAGE) {
+        pages.push(reportLines.slice(i, i + LINES_PER_PAGE));
+    }
+    if (pages.length === 0) pages.push([{ text: "ATS Resume Analysis Report", bold: true }]);
+
+    // Objects: 1=Catalog, 2=Pages, 3=Font Regular, 4=Font Bold, then pairs of (Page, Content)
+    const objects = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        null, // Pages placeholder
+        "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n"
+    ];
+
+    const kidRefs = [];
+    let nextObjId = 5;
+
+    pages.forEach((pageEntries, pageIdx) => {
+        const pageObjId = nextObjId++;
+        const contentObjId = nextObjId++;
+        kidRefs.push(`${pageObjId} 0 R`);
+
+        const ops = ["BT", "50 755 Td"];
+        let y = 755;
+        for (const entry of pageEntries) {
+            const fontRef = entry.bold ? "/F2" : "/F1";
+            const fontSize = entry.heading ? 13 : 10;
+            const leading = entry.heading ? 18 : 14;
+            ops.push(`${fontRef} ${fontSize} Tf`);
+            ops.push(`(${escapePdfText(entry.text)}) Tj`);
+            ops.push(`0 -${leading} Td`);
+            y -= leading;
+        }
+        ops.push(`0 -${Math.max(12, y - 36)} Td`);
+        ops.push(`/F1 8 Tf`);
+        ops.push(`(Page ${pageIdx + 1} of ${pages.length} - Resume Analyzer Report) Tj`);
+        ops.push("ET");
+
+        const stream = ops.join("\n");
+        objects.push(
+            `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObjId} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>\nendobj\n`
+        );
+        objects.push(
+            `${contentObjId} 0 obj\n<< /Length ${Buffer.byteLength(stream, "ascii")} >>\nstream\n${stream}\nendstream\nendobj\n`
+        );
+    });
+
+    objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${kidRefs.join(" ")}] /Count ${pages.length} >>\nendobj\n`;
+
+    let pdf = "%PDF-1.4\n";
+    const offsets = [0];
+    for (const obj of objects) {
+        offsets.push(Buffer.byteLength(pdf, "ascii"));
+        pdf += obj;
+    }
+
+    const xrefStart = Buffer.byteLength(pdf, "ascii");
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objects.length; i++) {
+        pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+
+    return Buffer.from(pdf, "ascii");
+}
+
+function generateResumePdfReport(resumeDoc) {
+    const lines = [];
+    const pushHeading = (text) => {
+        lines.push({ text: "", bold: false });
+        lines.push({ text: toAsciiSafe(text), bold: true, heading: true });
+    };
+    const pushText = (text, bold = false) => {
+        for (const chunk of wrapLine(text, 84)) {
+            lines.push({ text: chunk, bold });
+        }
+    };
+    const pushBulletList = (label, items) => {
+        const list = Array.isArray(items) && items.length > 0 ? items : ["None"];
+        pushText(`${label}: ${list.join(", ")}`);
+    };
+
+    lines.push({ text: "ATS Resume Analysis Report", bold: true, heading: true });
+    pushText(`Generated: ${new Date().toISOString()}`);
+    pushText(`Resume File: ${resumeDoc.fileName || "Unknown file"}`);
+    pushText(`Analyzed At: ${resumeDoc.createdAt ? new Date(resumeDoc.createdAt).toISOString() : "N/A"}`);
+
+    pushHeading("Target Evaluation Profile");
+    pushText(`Mode: ${resumeDoc.analysisMode === "job_description" ? "Custom Job Description" : "Consolidated Role Catalogue"}`);
+    pushText(`Target Role / Title: ${resumeDoc.role || "N/A"}`);
+    if (resumeDoc.roleKey) pushText(`Role Key: ${resumeDoc.roleKey}`);
+    if (Array.isArray(resumeDoc.roleSourceRows) && resumeDoc.roleSourceRows.length > 0) {
+        pushText(`CSV Source Rows: ${resumeDoc.roleSourceRows.join(", ")}`);
+    }
+    if (resumeDoc.targetDescription) {
+        pushText(`Target Job Description Excerpt: ${resumeDoc.targetDescription.slice(0, 600)}`);
+    }
+
+    pushHeading("Deterministic ATS Score Breakdown (Option S2)");
+    const scoreText = resumeDoc.scoreDisplay || (resumeDoc.matchScore !== null && resumeDoc.matchScore !== undefined ? `${resumeDoc.matchScore}%` : "Requirements need review");
+    pushText(`Match Score: ${scoreText}`, true);
+    pushText(`Evaluation Status: ${resumeDoc.evaluationStatus || "COMPLETE_EVALUATION"}`);
+    if (resumeDoc.scoreFormulaExplanation) {
+        pushText(`Calculation: ${resumeDoc.scoreFormulaExplanation}`);
+    }
+    pushText(`Resume Structure Score: ${resumeDoc.structureScore ?? 0}%`);
+
+    if (resumeDoc.evaluationStatus === "PARTIAL_EVALUATION" || resumeDoc.evaluationStatus === "NEEDS_REVIEW") {
+        pushText("Evaluation Limitation: Generic or unverifiable requirements were excluded from the numeric denominator and require human review.", true);
+    }
+
+    pushHeading("Skill Coverage");
+    pushBulletList("Detected Candidate Skills", resumeDoc.detectedSkills);
+    pushBulletList("Matched Verifiable Requirements", resumeDoc.matchedSkills);
+    pushBulletList("Missing Verifiable Requirements", resumeDoc.missingSkills);
+    if (Array.isArray(resumeDoc.matchedOptionalSkills) && resumeDoc.matchedOptionalSkills.length > 0) {
+        pushBulletList("Matched Preferred Skills", resumeDoc.matchedOptionalSkills);
+    }
+    if (Array.isArray(resumeDoc.unverifiableRequirements) && resumeDoc.unverifiableRequirements.length > 0) {
+        pushBulletList("Unverifiable / Generic Requirements Excluded", resumeDoc.unverifiableRequirements);
+    }
+
+    pushHeading("Qualitative AI Feedback");
+    if (resumeDoc.aiFeedback && resumeDoc.aiFeedback.summary) {
+        pushText(`Summary: ${resumeDoc.aiFeedback.summary}`);
+        pushBulletList("Strengths", resumeDoc.aiFeedback.strengths);
+        pushBulletList("Improvement Suggestions", resumeDoc.aiFeedback.suggestions);
+        if (resumeDoc.aiFeedback.careerAdvice) {
+            pushText(`Career Advice: ${resumeDoc.aiFeedback.careerAdvice}`);
+        }
+    } else {
+        pushText("AI qualitative feedback was not available for this analysis. Deterministic ATS scoring and skill gaps remain valid.");
+    }
+
+    pushHeading("Top Role Recommendations");
+    const recs = Array.isArray(resumeDoc.recommendedJobs) ? resumeDoc.recommendedJobs.slice(0, 5) : [];
+    if (recs.length === 0) {
+        pushText("No role recommendations recorded.");
+    } else {
+        for (const r of recs) {
+            pushText(`- ${r.title || r.role}: ${r.scoreDisplay || `${r.matchPercentage}%`}`);
+        }
+    }
+
+    return buildMultiPagePdfBuffer(lines);
+}
+
+module.exports = {
+    generateResumePdfReport
+};

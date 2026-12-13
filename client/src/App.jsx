@@ -1,6 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
-import { useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 
 import DashboardLayout from "./components/DashboardLayout";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -16,10 +15,10 @@ const MotionDiv = motion.div;
 
 const PageWrapper = ({ children }) => (
   <MotionDiv
-    initial={{ opacity: 0, y: 10 }}
+    initial={{ opacity: 0, y: 8 }}
     animate={{ opacity: 1, y: 0 }}
-    exit={{ opacity: 0, y: -10 }}
-    transition={{ duration: 0.25, ease: "easeOut" }}
+    exit={{ opacity: 0, y: -8 }}
+    transition={{ duration: 0.2, ease: "easeOut" }}
   >
     {children}
   </MotionDiv>
@@ -31,15 +30,11 @@ function AppRoutes() {
   return (
     <AnimatePresence mode="wait">
       <Routes location={location} key={location.pathname}>
-
-        {/* Redirect */}
         <Route path="/" element={<Navigate to="/login" replace />} />
 
-        {/* PUBLIC */}
         <Route path="/login" element={<PageWrapper><Login /></PageWrapper>} />
         <Route path="/register" element={<PageWrapper><Register /></PageWrapper>} />
 
-        {/* DASHBOARD (Protected Layout) */}
         <Route
           element={
             <ProtectedRoute>
@@ -47,26 +42,11 @@ function AppRoutes() {
             </ProtectedRoute>
           }
         >
-          <Route
-            path="/dashboard"
-            element={<PageWrapper><DashboardHome /></PageWrapper>}
-          />
-
-          <Route
-            path="/jobs"
-            element={<PageWrapper><Jobs /></PageWrapper>}
-          />
-
-          <Route
-            path="/analyze"
-            element={<PageWrapper><Analyze /></PageWrapper>}
-          />
-          <Route
-            path="/history"
-            element={<PageWrapper><History /></PageWrapper>}
-          />
+          <Route path="/dashboard" element={<PageWrapper><DashboardHome /></PageWrapper>} />
+          <Route path="/jobs" element={<PageWrapper><Jobs /></PageWrapper>} />
+          <Route path="/analyze" element={<PageWrapper><Analyze /></PageWrapper>} />
+          <Route path="/history" element={<PageWrapper><History /></PageWrapper>} />
         </Route>
-
       </Routes>
     </AnimatePresence>
   );
@@ -74,9 +54,11 @@ function AppRoutes() {
 
 function App() {
   return (
-    <BrowserRouter>
-      <AppRoutes />
-    </BrowserRouter>
+    <MotionConfig reducedMotion="user">
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </MotionConfig>
   );
 }
 

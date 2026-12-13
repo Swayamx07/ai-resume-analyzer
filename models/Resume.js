@@ -55,13 +55,58 @@ const resumeSchema = new mongoose.Schema(
 
         roleResolutionMethod: {
             type: String,
-            enum: ["direct_id", "direct_key", "inferred_from_legacy_title", ""],
+            enum: ["direct_id", "direct_key", "inferred_from_legacy_title", "job_description", ""],
             default: ""
         },
 
         legacyRoleInferred: {
             type: Boolean,
             default: false
+        },
+
+        analysisMode: {
+            type: String,
+            enum: ["role_template", "job_description"],
+            default: "role_template"
+        },
+
+        targetDescription: {
+            type: String,
+            default: ""
+        },
+
+        jdExtractionVersion: {
+            type: String,
+            default: ""
+        },
+
+        jdDetails: {
+            requiredSkills: { type: [String], default: [] },
+            preferredSkills: { type: [String], default: [] },
+            experienceRequirements: { type: [String], default: [] },
+            educationRequirements: { type: [String], default: [] },
+            importantKeywords: { type: [String], default: [] },
+            unverifiableRequirements: { type: [String], default: [] }
+        },
+
+        matchedSkills: {
+            type: [String],
+            default: []
+        },
+
+        matchedOptionalSkills: {
+            type: [String],
+            default: []
+        },
+
+        missingOptionalSkills: {
+            type: [String],
+            default: []
+        },
+
+        scoreFormulaExplanation: {
+            type: String,
+            default: ""
         },
 
         missingSkills: [String],

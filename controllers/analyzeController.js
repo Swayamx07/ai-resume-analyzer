@@ -1,7 +1,9 @@
 const mongoose = require("mongoose");
 const analysisService = require("../services/analysisService");
 const resumeRepository = require("../repositories/resumeRepository");
+const comparisonService = require("../services/comparisonService");
 const extractTextFromPDF = require("../utils/pdfParser");
+const { generateResumePdfReport } = require("../utils/pdfReportGenerator");
 
 function getAuthenticatedUserId(req) {
     const rawId = req.user && (req.user._id || req.user);
@@ -23,11 +25,11 @@ exports.analyzeResume = async (req, res) => {
             return res.status(400).json({ message: "No resume file uploaded" });
         }
 
-        const { role, roleId, roleKey } = req.body || {};
+        const { role, roleId, roleKey, jobDescription, analysisMode } = req.body || {};
         const outcome = await analysisService.analyzeUploadedResume({
             userId,
             file: req.file,
-            roleParams: { role, roleId, roleKey },
+            roleParams: { role, roleId, roleKey, jobDescription, analysisMode },
             requestId: req.requestId
         });
 
@@ -90,5 +92,62 @@ exports.getResumeById = async (req, res) => {
     } catch (err) {
         console.error("Fetch resume detail error:", err.message);
         return res.status(500).json({ message: "Failed to fetch resume analysis" });
+    }
+};
+
+exports.downloadResumeReport = async (req, res) => {
+    try {
+        const userId = getAuthenticatedUserId(req);
+        if (!userId) {
+            return res.status(401).json({ message: "Authentication required" });
+        }
+
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: "Invalid resume ID format" });
+        }
+
+        const resume = await resumeRepository.findByIdForUser(id, userId);
+        if (!resume) {
+            return res.status(404).json({ message: "Resume analysis not found or unauthorized" });
+        }
+
+        const pdfBuffer = generateResumePdfReport(resume);
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", `attachment; filename="ats-report-${id}.pdf"`);
+        res.setHeader("Content-Length", String(pdfBuffer.length));
+        return res.status(200).send(pdfBuffer);
+    } catch (err) {
+        console.error("Download PDF report error:", err.message);
+        return res.status(500).json({ message: "Failed to generate analysis report" });
+    }
+};
+
+exports.compareResumes = async (req, res) => {
+    try {
+        const userId = getAuthenticatedUserId(req);
+        if (!userId) {
+            return res.status(401).json({ message: "Authentication required" });
+        }
+
+        const { baseId, targetId } = req.query;
+        if (!baseId || !targetId) {
+            return res.status(400).json({ message: "Both baseId and targetId query parameters are required" });
+        }
+        if (!mongoose.Types.ObjectId.isValid(String(baseId)) || !mongoose.Types.ObjectId.isValid(String(targetId))) {
+            return res.status(400).json({ message: "Invalid resume ID format" });
+        }
+        if (String(baseId) === String(targetId)) {
+            return res.status(400).json({ message: "Select two distinct analyses to compare" });
+        }
+
+        const comparison = await comparisonService.compareUserResumes(userId, String(baseId), String(targetId));
+        if (!comparison) {
+            return res.status(404).json({ message: "One or both resume analyses were not found or unauthorized" });
+        }
+        return res.json(comparison);
+    } catch (err) {
+        console.error("Compare resumes error:", err.message);
+        return res.status(500).json({ message: "Failed to compare resume analyses" });
     }
 };

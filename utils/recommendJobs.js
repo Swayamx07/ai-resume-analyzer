@@ -4,15 +4,11 @@ const calculateScore = require("./calculateScore");
 /**
  * Recommends consolidated job roles using the shared Option S2 deterministic
  * scoring engine (`calculateScore`) and canonical `skillResolver`.
- * - Resolves verified skill aliases identically to ATS scoring.
- * - Uses concrete verifiable requirements as the scoring denominator.
- * - Excludes generic / `NEEDS_REVIEW` roles (`canReliablyEvaluate: false` or `matchScore === null`).
- * - Preserves `PARTIAL_EVALUATION` vs `COMPLETE_EVALUATION` metadata and role provenance.
  *
  * @param {string[]} detectedSkills - Array of skills detected in the candidate's resume.
  * @param {number} [limit=6] - Maximum number of recommendations to return.
- * @param {Object} [options] - Optional overrides (`roles` list for deterministic testing, or `filters`).
- * @returns {Promise<Array>} Ranked list of recommended job objects.
+ * @param {Object} [options] - Optional overrides (`roles`, `filters`: role, skill, minScore, evaluationStatus, experience, location).
+ * @returns {Promise<Array>} Ranked list of recommended job objects with explainable matchReason.
  */
 async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
     try {
@@ -38,6 +34,9 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
 
         const roleQuery = typeof filters.role === "string" ? filters.role.trim().toLowerCase() : "";
         const requiredFilterSkill = typeof filters.skill === "string" ? filters.skill.trim().toLowerCase() : "";
+        const evalStatusFilter = typeof filters.evaluationStatus === "string" ? filters.evaluationStatus.trim().toUpperCase() : "";
+        const expFilter = typeof filters.experience === "string" ? filters.experience.trim().toLowerCase() : "";
+        const locFilter = typeof filters.location === "string" ? filters.location.trim().toLowerCase() : "";
         const minScore = typeof filters.minScore === "number" && Number.isFinite(filters.minScore)
             ? Math.max(0, filters.minScore)
             : 1;
@@ -48,16 +47,27 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                 if (roleQuery && !title.toLowerCase().includes(roleQuery)) {
                     return null;
                 }
+                if (expFilter) {
+                    const levelText = `${role.level || ""} ${title} ${role.description || ""}`.toLowerCase();
+                    if (!levelText.includes(expFilter)) return null;
+                }
+                if (locFilter) {
+                    const locText = `${role.location || ""} ${role.description || ""}`.toLowerCase();
+                    if (!locText.includes(locFilter)) return null;
+                }
 
                 const s2 = calculateScore(detectedSkills, role);
 
-                // Exclude un-evaluatable NEEDS_REVIEW roles and zero/below-threshold matches
                 if (
                     s2.evaluationStatus === "NEEDS_REVIEW" ||
                     s2.canReliablyEvaluate === false ||
                     s2.matchScore === null ||
                     s2.matchScore < minScore
                 ) {
+                    return null;
+                }
+
+                if (evalStatusFilter && s2.evaluationStatus !== evalStatusFilter) {
                     return null;
                 }
 
@@ -68,6 +78,10 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                 ) {
                     return null;
                 }
+
+                const matchReason = s2.unverifiableCount > 0
+                    ? `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} verified skills (${s2.matchScore}%); ${s2.unverifiableCount} generic item(s) excluded.`
+                    : `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} verified skills (${s2.matchScore}%).`;
 
                 return {
                     _id: role._id,
@@ -83,6 +97,7 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                     matchedVerifiableCount: s2.matchedVerifiableCount,
                     unverifiableCount: s2.unverifiableCount,
                     needsDataReview: s2.needsDataReview,
+                    matchReason,
                     matchedSkills: s2.matchedSkills,
                     missingSkills: s2.missingSkills,
                     description: role.description || "",

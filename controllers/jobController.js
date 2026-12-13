@@ -45,7 +45,10 @@ exports.recommendForUser = async (req, res) => {
         const filters = {
             role: typeof req.query.role === "string" ? req.query.role : undefined,
             skill: typeof req.query.skill === "string" ? req.query.skill : undefined,
-            minScore: req.query.minScore !== undefined ? Number(req.query.minScore) : undefined
+            evaluationStatus: typeof req.query.evaluationStatus === "string" ? req.query.evaluationStatus : undefined,
+            experience: typeof req.query.experience === "string" ? req.query.experience : undefined,
+            location: typeof req.query.location === "string" ? req.query.location : undefined,
+            minScore: req.query.minScore !== undefined && req.query.minScore !== "" ? Number(req.query.minScore) : undefined
         };
 
         const jobs = await jobService.getRecommendationsForUser(userId, { limit, filters });

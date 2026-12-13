@@ -98,10 +98,25 @@
 - **Decision:** Add compound indexes `{ user: 1, createdAt: -1 }` on `Resume` and `{ user: 1, createdAt: -1 }` + `{ user: 1, link: 1 }` on `SavedJob`, plus optional `?page=&limit=` pagination that preserves unpaginated array compatibility when omitted.
 - **Consequences:** Verified `IXSCAN` plans (`totalDocsExamined === nReturned`) with minimal write overhead on low-frequency saves.
 
+## ADR-015 — Keep synchronous `/api/analyze` pipeline rather than adding Redis/BullMQ now
+
+- **Status:** ACCEPTED and VERIFIED (`P3-03`)
+- **Context:** `P3-03` requires measuring synchronous pipeline latency and concurrency before introducing background infrastructure (`"Do not add Redis/BullMQ solely as a portfolio decoration"`).
+- **Decision:** Keep synchronous request processing for PDF extraction + skill extraction + Option S2 scoring + Gemini feedback + MongoDB persistence, guarded by bounded Gemini timeouts (`25s` request / `45s` total), instant pre-Gemini PDF temp unlinking (`ADR-011`), and graceful degraded-mode persistence. Defer Redis/BullMQ until multi-user/high-concurrency queue needs arise in deployed hosting.
+- **Measured Evidence:** `scripts/benchmarkSyncPipeline.js` (isolated `ai-resume-analyzer-bench` DB, mocked 0ms AI): local PDF + skill + Option S2 + MongoDB pipeline completes in `30.5 ms` min / `56 ms` avg / `219.8 ms` max across 10 sequential requests and `128.6 ms` total across 5 concurrent requests; total end-to-end RTT (`33,941 ms` measured live) is dominated almost exclusively by external Gemini generation, and `redis-server` is not installed locally (`Get-Command redis-server` exit `1`).
+- **Consequences:** Zero extra Redis/worker operational complexity, zero polling latency for fast deterministic failures, and zero silent data loss when Gemini times out; documented upgrade path to BullMQ/Redis for horizontal production scale.
+
+## ADR-016 — Zero-dependency pure-JS PDF 1.4 export and deterministic JD parser
+
+- **Status:** ACCEPTED and VERIFIED (`P3-01`, `P3-05`)
+- **Context:** Custom vacancy analysis (`P3-01`) and downloadable ATS PDF reports (`P3-05`) require predictable parsing and per-user document generation without bloating dependencies or running headless Chromium.
+- **Decision:** Implement `utils/jdAnalyzer.js` over the shared canonical `skillResolver` (strictly distinguishing required vs preferred skills without inventing absent requirements) and implement `utils/pdfReportGenerator.js` as a zero-dependency multi-page PDF 1.4 buffer generator streamed on demand by owner-scoped `GET /api/resumes/:id/report` (`Content-Disposition: attachment`).
+- **Consequences:** Zero orphaned report temp files on disk (pure in-memory `Buffer` streamed directly after ownership verification), zero native binary dependencies, and strict consistency between JD evaluation, Option S2 role evaluation, and recommendations.
+
 ## Open decisions
 
 1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate free-tier limitations, provider data-use terms, quotas, reliability and cost before production.
-2. **Actual job-description evaluation model:** OPEN. Define requirement extraction, validation, provenance and scoring semantics before implementation.
-3. **Background processing:** OPEN pending latency/concurrency measurements. Do not add Redis/BullMQ solely as a portfolio decoration.
-4. **Production hosting and storage:** OPEN pending deployment requirements and security review.
-5. **Data-review policy for generic CSV requirements:** OPEN for each priority role. Do not invent missing skills; record provenance for any approved enrichment.
+2. **Actual job-description evaluation model:** ACCEPTED (`ADR-016`, `utils/jdAnalyzer.js`, `P3-01`).
+3. **Background processing:** DECIDED — keep synchronous bounded pipeline until live multi-tenant load requires Redis/BullMQ (`ADR-015`, `P3-03`).
+4. **Production hosting and storage:** OPEN pending deployment requirements and external cloud provider/billing authorization (`P4-01`).
+5. **Data-review policy for generic CSV requirements:** OPEN beyond Phase 1 Priority audit (`docs/ROLE_DATA_AUDIT.md`). Do not invent missing skills; record provenance for any approved enrichment.

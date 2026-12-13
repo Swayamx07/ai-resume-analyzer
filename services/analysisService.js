@@ -7,6 +7,7 @@ const calculateScore = require("../utils/calculateScore");
 const analyzeSections = require("../utils/resumeSectionAnalyzer");
 const recommendJobs = require("../utils/recommendJobs");
 const generateFeedback = require("../utils/aiFeedback");
+const { analyzeJobDescription } = require("../utils/jdAnalyzer");
 const jobRoleRepository = require("../repositories/jobRoleRepository");
 const resumeRepository = require("../repositories/resumeRepository");
 const metrics = require("../utils/metrics");
@@ -31,13 +32,45 @@ async function safeUnlink(filePath) {
 async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
     const tempFilePath = file?.path;
     try {
-        const resolved = await jobRoleRepository.resolveTargetRole(roleParams || {});
-        if (!resolved) {
-            return { status: 404, body: { message: "Role not found in database" } };
-        }
+        const params = roleParams || {};
+        const rawJd = typeof params.jobDescription === "string" ? params.jobDescription.trim() : "";
+        const isJdMode = params.analysisMode === "job_description" || rawJd.length > 0;
 
-        const { selectedRole, roleResolutionMethod, legacyRoleInferred } = resolved;
-        const resolvedRoleTitle = selectedRole.displayTitle || selectedRole.title;
+        let selectedRole = null;
+        let roleResolutionMethod = "";
+        let legacyRoleInferred = false;
+        let resolvedRoleTitle = "";
+        let jdDetails = null;
+        let scoringRoleData = null;
+
+        if (isJdMode) {
+            if (!rawJd || rawJd.length < 20 || rawJd.length > 15000) {
+                return {
+                    status: 400,
+                    body: { message: "Job description must be between 20 and 15,000 characters" }
+                };
+            }
+            jdDetails = analyzeJobDescription(rawJd);
+            const customTitle = typeof params.role === "string" && params.role.trim()
+                ? params.role.trim().slice(0, 120)
+                : "Custom Job Description";
+            resolvedRoleTitle = customTitle;
+            roleResolutionMethod = "job_description";
+            scoringRoleData = {
+                requiredSkills: [...jdDetails.requiredSkills, ...jdDetails.unverifiableRequirements],
+                optionalSkills: jdDetails.preferredSkills
+            };
+        } else {
+            const resolved = await jobRoleRepository.resolveTargetRole(params);
+            if (!resolved) {
+                return { status: 404, body: { message: "Role not found in database" } };
+            }
+            selectedRole = resolved.selectedRole;
+            roleResolutionMethod = resolved.roleResolutionMethod;
+            legacyRoleInferred = resolved.legacyRoleInferred;
+            resolvedRoleTitle = selectedRole.displayTitle || selectedRole.title;
+            scoringRoleData = selectedRole;
+        }
 
         const pdfStart = Date.now();
         let resumeText;
@@ -52,7 +85,7 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
         }
 
         const resumeSkills = extractSkillsFromText(resumeText);
-        const result = calculateScore(resumeSkills, selectedRole);
+        const result = calculateScore(resumeSkills, scoringRoleData);
         const sectionAnalysis = analyzeSections(resumeText);
 
         let recommendedJobs = [];
@@ -62,11 +95,15 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             logger.warn("recommend_jobs_error", { requestId, message: err.message });
         }
 
+        const aiContextTitle = isJdMode
+            ? `${resolvedRoleTitle} (Required skills: ${jdDetails.requiredSkills.slice(0, 10).join(", ") || "see JD"})`
+            : resolvedRoleTitle;
+
         let aiFeedback = null;
         let aiError = null;
         const aiStart = Date.now();
         try {
-            aiFeedback = await generateFeedback(resumeText, resolvedRoleTitle);
+            aiFeedback = await generateFeedback(resumeText, aiContextTitle);
             metrics.recordGeminiTiming(Date.now() - aiStart, { ok: true, isTimeout: false });
         } catch (error) {
             const status = error.status || 500;
@@ -82,7 +119,7 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             aiError = { status, code, message, retryable };
         }
 
-        const roleSourceRows = Array.isArray(selectedRole.sourceRows) ? selectedRole.sourceRows : [];
+        const roleSourceRows = selectedRole && Array.isArray(selectedRole.sourceRows) ? selectedRole.sourceRows : [];
         const saved = await resumeRepository.createAnalysisRecord({
             user: userId,
             fileName: upload.sanitizeOriginalFilename(file.originalname),
@@ -97,11 +134,21 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             canReliablyEvaluate: result.canReliablyEvaluate,
             unverifiableRequirements: result.unverifiableRequirements,
             role: resolvedRoleTitle,
-            roleId: selectedRole._id,
-            roleKey: selectedRole.roleKey || "",
+            ...(selectedRole?._id ? { roleId: selectedRole._id } : {}),
+            roleKey: selectedRole?.roleKey || "",
             roleSourceRows,
             roleResolutionMethod,
             legacyRoleInferred,
+            analysisMode: isJdMode ? "job_description" : "role_template",
+            ...(isJdMode ? {
+                targetDescription: rawJd,
+                jdExtractionVersion: jdDetails.jdExtractionVersion,
+                jdDetails
+            } : {}),
+            matchedSkills: result.matchedSkills,
+            matchedOptionalSkills: result.matchedOptionalSkills,
+            missingOptionalSkills: result.missingOptionalSkills,
+            scoreFormulaExplanation: result.formulaExplanation,
             missingSkills: result.missingSkills,
             ...(aiFeedback ? { aiFeedback } : {}),
             structureScore: sectionAnalysis.structureScore,
@@ -109,10 +156,30 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             recommendedJobs
         });
 
+        const scoreBreakdown = {
+            matchScore: result.matchScore,
+            scoreDisplay: result.scoreDisplay,
+            evaluationStatus: result.evaluationStatus,
+            verifiableSkillCount: result.verifiableSkillCount,
+            matchedVerifiableCount: result.matchedVerifiableCount,
+            totalRequirementsCount: result.totalRequirementsCount,
+            unverifiableCount: result.unverifiableCount,
+            matchedSkills: result.matchedSkills,
+            missingSkills: result.missingSkills,
+            matchedOptionalSkills: result.matchedOptionalSkills,
+            missingOptionalSkills: result.missingOptionalSkills,
+            unverifiableRequirements: result.unverifiableRequirements,
+            formulaExplanation: result.formulaExplanation,
+            needsDataReview: result.needsDataReview,
+            canReliablyEvaluate: result.canReliablyEvaluate
+        };
+
         return {
             status: 200,
             body: {
                 _id: saved._id,
+                analysisMode: isJdMode ? "job_description" : "role_template",
+                ...(isJdMode ? { jdDetails, targetDescription: rawJd } : {}),
                 matchScore: result.matchScore,
                 scoreDisplay: result.scoreDisplay,
                 evaluationStatus: result.evaluationStatus,
@@ -123,13 +190,18 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                 needsDataReview: result.needsDataReview,
                 canReliablyEvaluate: result.canReliablyEvaluate,
                 unverifiableRequirements: result.unverifiableRequirements,
+                matchedSkills: result.matchedSkills,
+                matchedOptionalSkills: result.matchedOptionalSkills,
+                missingOptionalSkills: result.missingOptionalSkills,
+                scoreFormulaExplanation: result.formulaExplanation,
+                scoreBreakdown,
                 role: resolvedRoleTitle,
-                roleId: selectedRole._id,
-                roleKey: selectedRole.roleKey || "",
+                roleId: selectedRole?._id || null,
+                roleKey: selectedRole?.roleKey || "",
                 roleSourceRows,
                 roleResolutionMethod,
                 legacyRoleInferred,
-                certifications: Array.isArray(selectedRole.certifications) ? selectedRole.certifications : [],
+                certifications: selectedRole && Array.isArray(selectedRole.certifications) ? selectedRole.certifications : [],
                 detectedSkills: resumeSkills,
                 missingSkills: result.missingSkills,
                 aiFeedback,

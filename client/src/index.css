@@ -1,19 +1,66 @@
 @import "tailwindcss";
 
-@layer base {
-    body {
-        @apply text-white antialiased;
-        background-color: #020617;
-    }
+:root {
+  color-scheme: dark;
+  --bg-canvas: #090d16;
+  --bg-surface: #111827;
+  --bg-elevated: #162032;
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --accent-primary: #3b82f6;
+  --signal-verified: #10b981;
+  --signal-partial: #f59e0b;
+  --signal-gap: #f43f5e;
+}
 
-    body::before {
-        content: "";
-        position: fixed;
-        inset: 0;
-        background: radial-gradient(circle at top,
-                rgba(139, 92, 246, 0.18),
-                transparent 60%);
-        pointer-events: none;
-        z-index: -1;
-    }
+@layer base {
+  html {
+    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  body {
+    @apply antialiased overflow-x-hidden;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(59, 130, 246, 0.14), transparent 65%),
+      radial-gradient(ellipse 60% 40% at 85% 10%, rgba(16, 185, 129, 0.06), transparent 60%);
+    pointer-events: none;
+    z-index: -1;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  select option {
+    background-color: #0f172a;
+    color: #f8fafc;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

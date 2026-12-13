@@ -31,6 +31,8 @@ function createResumeRouter({ analyzeLimiter } = {}) {
     );
 
     router.get("/resumes", protect, analyzeController.getResumes);
+    router.get("/resumes/compare", protect, analyzeController.compareResumes);
+    router.get("/resumes/:id/report", protect, analyzeController.downloadResumeReport);
     router.get("/resumes/:id", protect, analyzeController.getResumeById);
 
     router.get("/protected", protect, (req, res) => {
