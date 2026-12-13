@@ -1,5 +1,5 @@
 import { useState } from "react";
-import axios from "axios";
+import API from "../api";
 import Results from "./Results";
 
 function ResumeUpload() {
@@ -23,10 +23,7 @@ function ResumeUpload() {
         formData.append("role", role);
 
         try {
-            const res = await axios.post(
-                "http://localhost:5000/api/analyze",
-                formData
-            );
+            const res = await API.post("/analyze", formData);
             setResult(res.data);
         } catch (err) {
             setError("Analysis failed. Try again.");

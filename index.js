@@ -1,6 +1,8 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const fs = require("fs");
+const multer = require("multer");
 const upload = require("./config/multer");
 
 const connectDB = require("./config/db");
@@ -9,6 +11,7 @@ const extractSkillsFromText = require("./utils/skillExtractor");
 const calculateScore = require("./utils/calculateScore");
 const generateFeedback = require("./utils/aiFeedback");
 const analyzeSections = require("./utils/resumeSectionAnalyzer");
+const recommendJobs = require("./utils/recommendJobs");
 const axios = require("axios");
 
 
@@ -23,11 +26,31 @@ const jobFetcher = require("./routes/jobFetcher");
 const savedJobsRoutes = require("./routes/savedJobs");
 
 const app = express();
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
+
+const devOrigins = ["http://localhost:5173", "http://localhost:4173"];
+const productionOrigins = (process.env.CORS_ORIGIN || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+const allowedOrigins =
+    process.env.NODE_ENV === "production" ? productionOrigins : devOrigins;
 
 connectDB();
 
-app.use(cors());
+app.use(
+    cors({
+        origin(origin, callback) {
+            if (!origin || allowedOrigins.includes(origin)) {
+                callback(null, true);
+                return;
+            }
+
+            callback(new Error("Not allowed by CORS"));
+        },
+        credentials: true,
+    })
+);
 app.use(express.json());
 
 app.use("/api/saved-jobs", savedJobsRoutes);
@@ -48,8 +71,21 @@ app.get("/api/test-analyze", (req, res) => {
 app.post(
     "/api/analyze",
     protect,
-    upload.single("resume"),
+    (req, res, next) => {
+        upload.single("resume")(req, res, (err) => {
+            if (err instanceof multer.MulterError) {
+                if (err.code === "LIMIT_FILE_SIZE") {
+                    return res.status(400).json({ message: "File size exceeds 5MB limit" });
+                }
+                return res.status(400).json({ message: err.message });
+            } else if (err) {
+                return res.status(400).json({ message: err.message });
+            }
+            next();
+        });
+    },
     async (req, res) => {
+        const tempFilePath = req.file?.path;
         try {
             const { role } = req.body;
 
@@ -63,13 +99,18 @@ app.post(
                 return res.status(400).json({ message: "No resume file uploaded" });
             }
 
-            const resumeText = await extractTextFromPDF(req.file.path);
+            const resumeText = await extractTextFromPDF(tempFilePath);
             const resumeSkills = extractSkillsFromText(resumeText);
 
             const result = calculateScore(resumeSkills, selectedRole);
 
             const sectionAnalysis = analyzeSections(resumeText);
             let recommendedJobs = [];
+            try {
+                recommendedJobs = await recommendJobs(resumeSkills);
+            } catch (err) {
+                console.log("Recommend jobs error:", err.message);
+            }
 
             let aiFeedback = null;
             try {
@@ -78,8 +119,9 @@ app.post(
                 console.log("AI ERROR:", error.message);
             }
 
+            const userId = req.user._id || req.user;
             const saved = await Resume.create({
-                user: req.user,
+                user: userId,
                 fileName: req.file.originalname,
                 detectedSkills: resumeSkills,
                 matchScore: result.matchScore,
@@ -100,19 +142,38 @@ app.post(
                 recommendedJobs
             });
         } catch (error) {
-            console.log("ANALYZE ERROR:", error);
-            res.status(500).json({ message: "Resume analysis failed" });
+            console.log("ANALYZE ERROR:", error.message || error);
+            const isClientError = error.message && (
+                error.message.includes("PDF") ||
+                error.message.includes("signature") ||
+                error.message.includes("Corrupt")
+            );
+            res.status(isClientError ? 400 : 500).json({
+                message: isClientError ? error.message : "Resume analysis failed"
+            });
+        } finally {
+            if (tempFilePath && fs.existsSync(tempFilePath)) {
+                fs.unlink(tempFilePath, (unlinkErr) => {
+                    if (unlinkErr) console.error("Temp file cleanup failed:", unlinkErr);
+                });
+            }
         }
     }
 );
 
 
 app.get("/api/resumes", protect, async (req, res) => {
-    const resumes = await Resume.find({ user: req.user }).sort({
-        createdAt: -1,
-    });
+    try {
+        const userId = req.user._id || req.user;
+        const resumes = await Resume.find({ user: userId }).sort({
+            createdAt: -1,
+        });
 
-    res.json(resumes);
+        res.json(resumes);
+    } catch (err) {
+        console.error("Fetch resumes error:", err);
+        res.status(500).json({ message: "Failed to fetch resumes" });
+    }
 });
 
 

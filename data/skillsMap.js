@@ -16,15 +16,20 @@ module.exports = {
 
   php: "PHP",
 
-  c: "C",
+  // C and C++ variants
+  "c language": "C",
+  "c programming": "C",
+  "embedded c": "C",
   "c++": "C++",
   cpp: "C++",
 
   "c#": "C#",
   csharp: "C#",
 
-  go: "Go",
+  // Go variants
   golang: "Go",
+  "go language": "Go",
+  "go programming": "Go",
 
   rust: "Rust",
 
@@ -36,7 +41,10 @@ module.exports = {
 
   scala: "Scala",
 
-  r: "R",
+  // R variants
+  "r language": "R",
+  "r programming": "R",
+  "r studio": "R",
 
   matlab: "MATLAB",
 
@@ -49,9 +57,9 @@ module.exports = {
   react: "React",
   "react.js": "React",
 
-  next: "Next.js",
   nextjs: "Next.js",
   "next.js": "Next.js",
+  "next js": "Next.js",
 
   angular: "Angular",
   angularjs: "Angular",
@@ -127,9 +135,10 @@ module.exports = {
 
   graphql: "GraphQL",
 
-  rest: "REST API",
   "rest api": "REST API",
+  "rest apis": "REST API",
   restful: "REST API",
+  "restful api": "REST API",
 
   websocket: "WebSocket",
 
@@ -191,9 +200,11 @@ module.exports = {
 
   netlify: "Netlify",
 
-  ci: "CI/CD",
-  cd: "CI/CD",
+  "ci/cd": "CI/CD",
+  "ci-cd": "CI/CD",
   cicd: "CI/CD",
+  "continuous integration": "CI/CD",
+  "continuous deployment": "CI/CD",
 
   // =========================
   // VERSION CONTROL
@@ -354,7 +365,9 @@ module.exports = {
 
   oops: "OOP",
 
-  os: "Operating Systems",
+  "operating systems": "Operating Systems",
+  "operating system": "Operating Systems",
+  "os concepts": "Operating Systems",
 
   dbms: "DBMS",
 

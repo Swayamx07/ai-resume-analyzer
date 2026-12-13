@@ -1,86 +1,74 @@
-function calculateScore(resumeSkills, roleData, resumeText) {
+const JobRole = require("../models/JobRole");
 
-    const required = roleData.requiredSkills || [];
-    const optional = roleData.optionalSkills || [];
+/**
+ * Recommends job roles based on detected resume skills and stored JobRoles in MongoDB.
+ * @param {string[]} detectedSkills - Array of skills detected in the resume.
+ * @param {number} [limit=6] - Maximum number of recommendations to return.
+ * @returns {Promise<Array>} List of recommended job objects sorted by match percentage.
+ */
+async function recommendJobs(detectedSkills = [], limit = 6) {
+    try {
+        if (!Array.isArray(detectedSkills) || detectedSkills.length === 0) {
+            return [];
+        }
 
-    const resume = resumeSkills.map(s => s.toLowerCase());
-    const lowerResume = resumeText.toLowerCase();
+        const candidateSkills = new Set(
+            detectedSkills.map((s) => (typeof s === "string" ? s.toLowerCase().trim() : ""))
+        );
 
-    const matchedRequired = required.filter(skill =>
-        resume.some(r =>
-            r.includes(skill.toLowerCase()) ||
-            skill.toLowerCase().includes(r)
-        )
-    );
+        const allRoles = await JobRole.find({});
+        if (!allRoles || allRoles.length === 0) {
+            return [];
+        }
 
-    const matchedOptional = optional.filter(skill =>
-        resume.some(r =>
-            r.includes(skill.toLowerCase()) ||
-            skill.toLowerCase().includes(r)
-        )
-    );
+        const scoredRoles = allRoles
+            .map((role) => {
+                const required = (role.requiredSkills || []).map((s) =>
+                    typeof s === "string" ? s.toLowerCase().trim() : ""
+                ).filter(Boolean);
 
-    const missingSkills = required.filter(skill =>
-        !resume.some(r =>
-            r.includes(skill.toLowerCase()) ||
-            skill.toLowerCase().includes(r)
-        )
-    );
+                if (required.length === 0) {
+                    return null;
+                }
 
-    // ---------- NEW SCORING ----------
+                const matched = required.filter((skill) =>
+                    candidateSkills.has(skill)
+                );
 
-    let matchScore = 0;
+                const missing = required.filter(
+                    (skill) => !candidateSkills.has(skill)
+                );
 
-    // Required skills scoring
-    const requiredRatio =
-        required.length === 0
-            ? 0
-            : matchedRequired.length / required.length;
+                const matchPercentage = Math.round(
+                    (matched.length / required.length) * 100
+                );
 
-    // Optional skills scoring
-    const optionalRatio =
-        optional.length === 0
-            ? 0
-            : matchedOptional.length / optional.length;
+                return {
+                    _id: role._id,
+                    role: role.title,
+                    title: role.title,
+                    matchPercentage,
+                    matchedSkills: matched,
+                    missingSkills: missing,
+                    description: role.description || "",
+                    level: role.level || "",
+                    salaryRange: role.salaryRange || ""
+                };
+            })
+            .filter((role) => role !== null && role.matchPercentage > 0)
+            .sort((a, b) => {
+                if (b.matchPercentage !== a.matchPercentage) {
+                    return b.matchPercentage - a.matchPercentage;
+                }
+                return b.matchedSkills.length - a.matchedSkills.length;
+            })
+            .slice(0, limit);
 
-    // Base ATS score
-    matchScore += 25;
-
-    // Required contributes heavily
-    matchScore += requiredRatio * 55;
-
-    // Optional contributes lightly
-    matchScore += optionalRatio * 20;
-
-    // Bonus for many detected resume skills
-    if (resumeSkills.length >= 10) {
-        matchScore += 5;
+        return scoredRoles;
+    } catch (error) {
+        console.error("recommendJobs error:", error);
+        return [];
     }
-
-    if (
-        lowerResume.includes("project") ||
-        lowerResume.includes("internship") ||
-        lowerResume.includes("experience")
-    ) {
-        matchScore += 5;
-    }
-
-    // Bonus if resume has projects/experience
-    if (
-        resume.includes("project") ||
-        resume.includes("internship") ||
-        resume.includes("experience")
-    ) {
-        matchScore += 5;
-    }
-
-    matchScore = Math.min(100, Math.round(matchScore));
-
-    return {
-        matchScore,
-        matchedSkills: [...matchedRequired, ...matchedOptional],
-        missingSkills
-    };
 }
 
-module.exports = calculateScore;
+module.exports = recommendJobs;

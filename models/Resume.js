@@ -22,9 +22,31 @@ const resumeSchema = new mongoose.Schema(
             careerAdvice: String,
         },
 
+        structureScore: {
+            type: Number,
+            default: 0
+        },
 
+        sectionDetails: {
+            contact: { type: Boolean, default: false },
+            skills: { type: Boolean, default: false },
+            education: { type: Boolean, default: false },
+            experience: { type: Boolean, default: false },
+            projects: { type: Boolean, default: false }
+        },
 
-
+        recommendedJobs: [
+            {
+                role: String,
+                title: String,
+                matchPercentage: Number,
+                matchedSkills: [String],
+                missingSkills: [String],
+                description: String,
+                level: String,
+                salaryRange: String
+            }
+        ],
     },
     { timestamps: true }
 );

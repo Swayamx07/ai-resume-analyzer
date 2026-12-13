@@ -18,18 +18,19 @@ router.get("/", async (req, res) => {
 
 router.get("/recommend", protect, async (req, res) => {
     try {
+        const userId = req.user._id || req.user;
         // Get latest resume of logged-in user
-        const latestResume = await Resume.findOne({ user: req.user })
+        const latestResume = await Resume.findOne({ user: userId })
             .sort({ createdAt: -1 });
 
         // If no resume found
-        if (!latestResume) {
+        if (!latestResume || !latestResume.detectedSkills || latestResume.detectedSkills.length === 0) {
             return res.json([]);
         }
 
-        // 3️ Pass detectedSkills to recommendation engine
+        // Pass detectedSkills to recommendation engine
         const jobs = await recommendJobs(latestResume.detectedSkills);
-        res.json({ jobs });
+        res.json(jobs);
 
     } catch (error) {
         console.error("Job recommendation error:", error);
