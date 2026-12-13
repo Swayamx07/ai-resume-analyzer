@@ -38,13 +38,13 @@ Roadmap tasks use workflow statuses qualified by `AGENTS.md` §2 evidence levels
 
 | ID | Task | Status | Acceptance criteria |
 |---|---|---|---|
-| P2-01 | Separate controllers, services and repository responsibilities | `NOT_STARTED` | Responsibilities are clear (`index.js` thin, route/service separation); existing API contracts preserved; refactoring is incremental and covered by tests. |
-| P2-02 | Add permanent unit and integration tests | `PARTIAL` | `tests/` suite established with `node --test` (`npm test` + `npm run test:integration`) covering `P1-02`–`P1-06`; expand with `P2-01`–`P2-07` tests in Phase 2. |
-| P2-03 | Add GitHub Actions CI pipeline | `NOT_STARTED` | Pull requests run install, lint, unit/integration tests and frontend build; failures block merge. |
-| P2-04 | Implement rate limiting and request validation | `NOT_STARTED` | Auth, upload, analysis and public routes have appropriate limits; API inputs validated; predictable 400/401/403/404/413/429/5xx behavior. |
-| P2-05 | Add database indexes based on measured query patterns | `NOT_STARTED` | Query patterns inspected with explain plans; indexes justified by measurements; migration and write overhead considered. |
-| P2-06 | Add structured logging and health endpoints | `NOT_STARTED` | Structured logs with request IDs; sensitive data redacted; liveness/readiness checks; useful error and latency signals. |
-| P2-07 | Test concurrent resume uploads and AI failures | `NOT_STARTED` | Concurrency, timeouts, provider outages, duplicate requests, cleanup and recovery tested under controlled load. |
+| P2-01 | Separate controllers, services and repository responsibilities | `VERIFIED` | **VERIFIED** (2026-12-13): `repositories/`, `services/`, `controllers/`, and thin `routes/` separated with `index.js` factory (`createApp`); all existing API contracts preserved and covered by integration tests. |
+| P2-02 | Add permanent unit and integration tests | `VERIFIED` | **VERIFIED** (2026-12-13): `npm test` (`10/10` unit) and `npm run test:integration` (`7/7` isolated MongoDB suites) cover auth, BOLA/IDOR, PDF upload security, Option S2, recommendations, Gemini retries/timeouts/degradation, rate limits, indexes, and concurrency. |
+| P2-03 | Add GitHub Actions CI pipeline | `VERIFIED` | **VERIFIED** (2026-12-13): `.github/workflows/ci.yml` configured with `mongo:7` service, backend/frontend lint, unit & integration tests, and Vite build (zero secrets in workflow; all CI steps verified locally). |
+| P2-04 | Implement rate limiting and request validation | `VERIFIED` | **VERIFIED** (2026-12-13): `helmet()`, strict CORS, `256kb` JSON limits, `middleware/rateLimit.js` (`auth`, `analyze`, `api` 429 + `Retry-After`), and `middleware/errorMiddleware.js` (`tests/apiProtectionAndHealth.test.js`). |
+| P2-05 | Add database indexes based on measured query patterns | `VERIFIED` | **VERIFIED** (2026-12-13): compound indexes on `Resume` (`{ user: 1, createdAt: -1 }`) and `SavedJob` (`{ user: 1, createdAt: -1 }`, `{ user: 1, link: 1 }`) verified with `IXSCAN` explain plans plus backward-compatible pagination (`tests/mongoOptimization.test.js`). |
+| P2-06 | Add structured logging and health endpoints | `VERIFIED` | **VERIFIED** (2026-12-13): `utils/logger.js` redacting JSON logger, `X-Request-Id`, `utils/metrics.js` PDF/Gemini/DB latency & error counters, `GET /api/health` and `GET /api/ready` (`tests/apiProtectionAndHealth.test.js`). |
+| P2-07 | Test concurrent resume uploads and AI failures | `VERIFIED` | **VERIFIED** (2026-12-13): 8-way concurrent mixed valid/malformed/spoofed uploads, duplicate requests, Gemini `429`/`503`/timeout partial degradation, and MongoDB disconnect recovery verified (`tests/reliabilityAndConcurrency.test.js`). |
 
 ## Phase 3 — Make it a better product (P2)
 

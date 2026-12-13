@@ -84,6 +84,20 @@
 - **Decision:** Use Node's native `node:test` + `node:assert` runner (`npm test` / `npm run test:integration`) without adding third-party test frameworks, running integration suites strictly against isolated `ai-resume-analyzer-test-*` databases and mocked Gemini clients.
 - **Consequences:** Zero extra dependencies, zero owner-data risk, and zero API spend during CI/regression runs.
 
+## ADR-013 — Modular monolith layers and zero-dependency API protection
+
+- **Status:** ACCEPTED and VERIFIED (`P2-01`, `P2-04`, `P2-06`)
+- **Context:** Keeping business logic inside `index.js` prevented unit/integration reuse and left endpoints unprotected against payload/rate abuse and missing observability.
+- **Decision:** Separate `routes/`, `controllers/`, `services/`, and `repositories/` inside a modular monolith while adding `helmet()`, strict CORS, `256kb` body limits, in-memory sliding-window rate limiting (`middleware/rateLimit.js`), `X-Request-Id` context, redacting JSON logging (`utils/logger.js`), and `/api/health` + `/api/ready`.
+- **Consequences:** Preserves all existing endpoints/contracts while enabling independent layer testing and clean CI execution; multi-instance deployments would later swap the in-memory rate store for Redis if horizontally scaled.
+
+## ADR-014 — Compound MongoDB indexes justified by explain plans
+
+- **Status:** ACCEPTED and VERIFIED (`P2-05`)
+- **Context:** History, recommendations, and saved-job queries filter by `user` and sort by `createdAt: -1` (or look up `{ user, link }`).
+- **Decision:** Add compound indexes `{ user: 1, createdAt: -1 }` on `Resume` and `{ user: 1, createdAt: -1 }` + `{ user: 1, link: 1 }` on `SavedJob`, plus optional `?page=&limit=` pagination that preserves unpaginated array compatibility when omitted.
+- **Consequences:** Verified `IXSCAN` plans (`totalDocsExamined === nReturned`) with minimal write overhead on low-frequency saves.
+
 ## Open decisions
 
 1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate free-tier limitations, provider data-use terms, quotas, reliability and cost before production.

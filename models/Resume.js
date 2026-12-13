@@ -112,4 +112,6 @@ const resumeSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+resumeSchema.index({ user: 1, createdAt: -1 });
+
 module.exports = mongoose.model("Resume", resumeSchema);

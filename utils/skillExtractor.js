@@ -85,7 +85,7 @@ function extractSkillsFromText(text) {
 
         const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const regex = new RegExp(
-            `(^|\\s|,|\\.|-|\\/|\\()${escapedKey}(\\s|,|\\.|-|\\/|\\)|$)`,
+            `(^|\\s|,|-|\\/|\\()${escapedKey}(\\s|,|\\.|-|\\/|\\)|$)`,
             "i"
         );
 

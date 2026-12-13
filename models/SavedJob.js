@@ -12,4 +12,7 @@ const savedJobSchema = new mongoose.Schema({
     link: String
 }, { timestamps: true });
 
+savedJobSchema.index({ user: 1, createdAt: -1 });
+savedJobSchema.index({ user: 1, link: 1 });
+
 module.exports = mongoose.model("SavedJob", savedJobSchema);

@@ -7,7 +7,8 @@ const path = require("node:path");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 
-const TEST_MONGO_URI = process.env.TEST_MONGO_URI || "mongodb://127.0.0.1:27017/ai-resume-analyzer-test-p102";
+const TEST_MONGO_BASE_URI = process.env.TEST_MONGO_BASE_URI || "mongodb://127.0.0.1:27017";
+const TEST_MONGO_URI = `${TEST_MONGO_BASE_URI}/ai-resume-analyzer-test-p102`;
 
 // Mock Gemini feedback before requiring ../index so zero API spend occurs during integration tests
 const aiFeedbackPath = path.resolve(__dirname, "../utils/aiFeedback.js");

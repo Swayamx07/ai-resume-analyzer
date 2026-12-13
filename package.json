@@ -5,8 +5,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "lint": "node scripts/lintBackend.js",
     "test": "node --test tests/aiFeedback.test.js tests/recommendJobs.test.js tests/roleDataQuality.test.js tests/scoringAndExtraction.test.js",
-    "test:integration": "node --test tests/authOwnership.integration.test.js tests/pdfUploadSecurity.test.js tests/analyzeDegraded.integration.test.js"
+    "test:integration": "node --test tests/authOwnership.integration.test.js tests/pdfUploadSecurity.test.js tests/analyzeDegraded.integration.test.js tests/apiProtectionAndHealth.test.js tests/mongoOptimization.test.js tests/reliabilityAndConcurrency.test.js"
   },
   "keywords": [],
   "author": "",

@@ -10,7 +10,8 @@ const mongoose = require("mongoose");
 
 const TEST_UPLOAD_DIR = path.join(os.tmpdir(), `ai-resume-analyzer-degraded-${process.pid}`);
 process.env.UPLOAD_TEMP_DIR = TEST_UPLOAD_DIR;
-const TEST_MONGO_URI = process.env.TEST_MONGO_URI || "mongodb://127.0.0.1:27017/ai-resume-analyzer-test-p106";
+const TEST_MONGO_BASE_URI = process.env.TEST_MONGO_BASE_URI || "mongodb://127.0.0.1:27017";
+const TEST_MONGO_URI = `${TEST_MONGO_BASE_URI}/ai-resume-analyzer-test-p106`;
 
 // Stub utils/aiFeedback.js to simulate a failing 503 Gemini outage
 const realAi = require("../utils/aiFeedback");
