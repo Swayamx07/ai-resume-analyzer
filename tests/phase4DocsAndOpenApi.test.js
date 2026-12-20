@@ -105,6 +105,7 @@ test("P4-01 & P4-02/04/06: deployment templates, architecture, technical docs, a
         const abs = path.join(ROOT, rel);
         assert.ok(fs.existsSync(abs), `Required Phase 4 artifact missing: ${rel}`);
         const content = fs.readFileSync(abs, "utf8");
+        assert.ok(!/gsk_[0-9A-Za-z_-]{20,}/.test(content), `Potential exposed Groq API key in ${rel}`);
         assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(content), `Potential exposed API key in ${rel}`);
         assert.ok(!/mongodb\+srv:\/\/[^<\s]+:[^<\s]+@/i.test(content), `Potential credentialed Mongo URI in ${rel}`);
     }
@@ -115,5 +116,6 @@ test("P4-01 & P4-02/04/06: deployment templates, architecture, technical docs, a
 
     const envExample = fs.readFileSync(path.join(ROOT, ".env.example"), "utf8");
     assert.ok(envExample.includes("CORS_ORIGIN="));
-    assert.ok(envExample.includes("GEMINI_MODEL=gemini-3.6-flash"));
+    assert.ok(envExample.includes("GROQ_MODEL="));
+    assert.ok(envExample.includes("GROQ_API_KEY="));
 });

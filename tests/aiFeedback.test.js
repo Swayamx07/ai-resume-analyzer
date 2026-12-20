@@ -4,26 +4,26 @@ const assert = require("node:assert");
 const generateFeedback = require("../utils/aiFeedback");
 const { AiServiceError, sanitizeErrorMessage, parseAndValidateFeedback } = generateFeedback;
 
-test("P1-06: validates missing config/input and redacts secrets on 401/403/429 without retrying", async () => {
-    const prevKey = process.env.GEMINI_API_KEY;
-    const prevModel = process.env.GEMINI_MODEL;
+test("P1-06: validates missing config/input and redacts Groq secrets on 401/403/429 without retrying", async () => {
+    const prevKey = process.env.GROQ_API_KEY;
+    const prevModel = process.env.GROQ_MODEL;
 
     try {
-        delete process.env.GEMINI_API_KEY;
-        process.env.GEMINI_MODEL = "gemini-3.6-flash";
+        delete process.env.GROQ_API_KEY;
+        process.env.GROQ_MODEL = "openai/gpt-oss-120b";
         await assert.rejects(
             () => generateFeedback("Valid resume text", "Backend Developer"),
-            (err) => err instanceof AiServiceError && err.code === "GEMINI_API_KEY_MISSING"
+            (err) => err instanceof AiServiceError && err.code === "GROQ_API_KEY_MISSING"
         );
 
-        process.env.GEMINI_API_KEY = "AIzaTestFakeKey1234567890123456";
-        delete process.env.GEMINI_MODEL;
+        process.env.GROQ_API_KEY = "gsk_TestFakeKey1234567890123456";
+        delete process.env.GROQ_MODEL;
         await assert.rejects(
             () => generateFeedback("Valid resume text", "Backend Developer"),
-            (err) => err instanceof AiServiceError && err.code === "GEMINI_MODEL_MISSING"
+            (err) => err instanceof AiServiceError && err.code === "GROQ_MODEL_MISSING"
         );
 
-        process.env.GEMINI_MODEL = "gemini-3.6-flash";
+        process.env.GROQ_MODEL = "openai/gpt-oss-120b";
         await assert.rejects(
             () => generateFeedback("   ", "Backend Developer"),
             (err) => err instanceof AiServiceError && err.code === "INVALID_RESUME_TEXT"
@@ -31,102 +31,137 @@ test("P1-06: validates missing config/input and redacts secrets on 401/403/429 w
 
         // Secret redaction
         const sanitized = sanitizeErrorMessage(
-            "Request to https://generativelanguage.googleapis.com?key=AIzaFakeSecretKey123456789012 failed Bearer mySecretToken123"
+            "Request failed with gsk_FakeSecretKey123456789012 and Bearer mySecretToken123"
         );
-        assert(!sanitized.includes("AIzaFakeSecretKey"));
+        assert(!sanitized.includes("gsk_FakeSecretKey"));
         assert(!sanitized.includes("mySecretToken123"));
         assert(sanitized.includes("[REDACTED]"));
 
         // 429 rate-limit must fail fast (1 call only, never waste quota retrying)
         let calls429 = 0;
         const mock429 = {
-            models: {
-                generateContent: async () => {
-                    calls429++;
-                    const err = new Error("429 RESOURCE_EXHAUSTED quota exceeded");
-                    err.status = 429;
-                    throw err;
+            chat: {
+                completions: {
+                    create: async () => {
+                        calls429++;
+                        const err = new Error("429 rate_limit_exceeded quota exceeded");
+                        err.status = 429;
+                        throw err;
+                    }
                 }
             }
         };
         await assert.rejects(
             () => generateFeedback("Resume text", "Full Stack Developer", { client: mock429, retryDelayMs: 5 }),
-            (err) => err instanceof AiServiceError && err.status === 429 && err.code === "GEMINI_RATE_LIMITED" && !err.retryable
+            (err) => err instanceof AiServiceError && err.status === 429 && err.code === "GROQ_RATE_LIMITED" && !err.retryable
         );
         assert.strictEqual(calls429, 1);
 
         // 404 model unavailable fails fast
         let calls404 = 0;
         const mock404 = {
-            models: {
-                generateContent: async () => {
-                    calls404++;
-                    const err = new Error("404 NOT_FOUND model missing");
-                    err.status = 404;
-                    throw err;
+            chat: {
+                completions: {
+                    create: async () => {
+                        calls404++;
+                        const err = new Error("404 model_not_found");
+                        err.status = 404;
+                        throw err;
+                    }
                 }
             }
         };
         await assert.rejects(
             () => generateFeedback("Resume text", "Full Stack Developer", { client: mock404, retryDelayMs: 5 }),
-            (err) => err instanceof AiServiceError && err.code === "GEMINI_MODEL_UNAVAILABLE" && !err.retryable
+            (err) => err instanceof AiServiceError && err.code === "GROQ_MODEL_UNAVAILABLE" && !err.retryable
         );
         assert.strictEqual(calls404, 1);
     } finally {
-        if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
-        else process.env.GEMINI_API_KEY = prevKey;
-        if (prevModel === undefined) delete process.env.GEMINI_MODEL;
-        else process.env.GEMINI_MODEL = prevModel;
+        if (prevKey === undefined) delete process.env.GROQ_API_KEY;
+        else process.env.GROQ_API_KEY = prevKey;
+        if (prevModel === undefined) delete process.env.GROQ_MODEL;
+        else process.env.GROQ_MODEL = prevModel;
     }
 });
 
-test("P1-06: retries transient 503 up to bound and enforces deterministic request timeout on hanging calls", async () => {
-    const prevModel = process.env.GEMINI_MODEL;
-    process.env.GEMINI_MODEL = "gemini-3.6-flash";
+test("P1-06: retries transient 503 up to bound, verifies fetch adapter, and enforces deterministic timeout", async () => {
+    const prevKey = process.env.GROQ_API_KEY;
+    const prevModel = process.env.GROQ_MODEL;
+    process.env.GROQ_API_KEY = "gsk_UnitTestFakeKey1234567890";
+    process.env.GROQ_MODEL = "openai/gpt-oss-120b";
 
     try {
-        // 503 succeeds on 3rd attempt
+        // 503 succeeds on 3rd attempt via default fetch path
         let attempts = 0;
-        const mock503ThenOk = {
-            models: {
-                generateContent: async () => {
-                    attempts++;
-                    if (attempts < 3) {
-                        const err = new Error("503 UNAVAILABLE");
-                        err.status = 503;
-                        throw err;
-                    }
-                    return {
-                        candidates: [{ finishReason: "STOP" }],
-                        text: JSON.stringify({
-                            summary: "Strong backend engineer.",
-                            strengths: ["Node.js", "MongoDB"],
-                            missingSkills: ["Docker"],
-                            suggestions: ["Quantify impact"],
-                            careerAdvice: "Build production projects."
-                        })
-                    };
-                }
+        let capturedPayload = null;
+        const mockFetch = async (url, reqInit) => {
+            attempts++;
+            assert.strictEqual(url, "https://api.groq.com/openai/v1/chat/completions");
+            assert.strictEqual(reqInit.headers.Authorization, "Bearer gsk_UnitTestFakeKey1234567890");
+            capturedPayload = JSON.parse(reqInit.body);
+            if (attempts < 3) {
+                return {
+                    ok: false,
+                    status: 503,
+                    text: async () => JSON.stringify({ error: { message: "Service unavailable" } })
+                };
             }
+            return {
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({
+                    choices: [{
+                        finish_reason: "stop",
+                        message: {
+                            content: JSON.stringify({
+                                summary: "Strong backend engineer.",
+                                strengths: ["Node.js", "MongoDB"],
+                                missingSkills: ["Docker"],
+                                suggestions: ["Quantify impact"],
+                                careerAdvice: "Build production projects."
+                            })
+                        }
+                    }]
+                })
+            };
         };
+
         const out = await generateFeedback("Resume text", "Full Stack Developer", {
-            client: mock503ThenOk,
+            fetcher: mockFetch,
             max503Retries: 2,
             retryDelayMs: 5
         });
         assert.strictEqual(attempts, 3);
+        assert.strictEqual(capturedPayload.model, "openai/gpt-oss-120b");
+        assert.deepStrictEqual(capturedPayload.response_format, { type: "json_object" });
         assert.strictEqual(out.summary, "Strong backend engineer.");
 
-        // Hanging promise triggers GEMINI_TIMEOUT cleanly without waiting indefinitely
+        // Strips <think> reasoning tags safely before JSON parsing
+        const fromThinkBlock = parseAndValidateFeedback(
+            "<think>Evaluating skills {" + "\"ignored\":true}</think>\n" +
+            JSON.stringify({
+                summary: "Solid profile.",
+                strengths: ["TypeScript"],
+                missingSkills: [],
+                suggestions: ["Add metrics"],
+                careerAdvice: "Keep building."
+            }),
+            "stop"
+        );
+        assert.strictEqual(fromThinkBlock.summary, "Solid profile.");
+
+        // Hanging promise triggers GROQ_TIMEOUT cleanly without waiting indefinitely
         const mockHanging = {
-            models: {
-                generateContent: ({ config }) => new Promise((_, reject) => {
-                    config.abortSignal.addEventListener("abort", () => {
-                        const err = new Error("Aborted");
-                        err.name = "AbortError";
-                        reject(err);
-                    });
-                })
+            chat: {
+                completions: {
+                    create: (_payload, { signal }) => new Promise((_, reject) => {
+                        signal.addEventListener("abort", () => {
+                            const err = new Error("Aborted");
+                            err.name = "AbortError";
+                            reject(err);
+                        });
+                    })
+                }
             }
         };
         await assert.rejects(
@@ -137,20 +172,22 @@ test("P1-06: retries transient 503 up to bound and enforces deterministic reques
                 max503Retries: 1,
                 retryDelayMs: 5
             }),
-            (err) => err instanceof AiServiceError && err.status === 504 && err.code === "GEMINI_TIMEOUT"
+            (err) => err instanceof AiServiceError && err.status === 504 && err.code === "GROQ_TIMEOUT"
         );
 
-        // Rejects safety-blocked or incomplete JSON without fake fallback
+        // Rejects content-filtered or incomplete JSON without fake fallback
         assert.throws(
-            () => parseAndValidateFeedback("{\"summary\":\"ok\"}", "STOP"),
-            (err) => err instanceof AiServiceError && err.code === "GEMINI_INCOMPLETE_RESPONSE"
+            () => parseAndValidateFeedback("{\"summary\":\"ok\"}", "stop"),
+            (err) => err instanceof AiServiceError && err.code === "GROQ_INCOMPLETE_RESPONSE"
         );
         assert.throws(
-            () => parseAndValidateFeedback("{}", "SAFETY"),
-            (err) => err instanceof AiServiceError && err.code === "GEMINI_CONTENT_BLOCKED"
+            () => parseAndValidateFeedback("{}", "content_filter"),
+            (err) => err instanceof AiServiceError && err.code === "GROQ_CONTENT_BLOCKED"
         );
     } finally {
-        if (prevModel === undefined) delete process.env.GEMINI_MODEL;
-        else process.env.GEMINI_MODEL = prevModel;
+        if (prevKey === undefined) delete process.env.GROQ_API_KEY;
+        else process.env.GROQ_API_KEY = prevKey;
+        if (prevModel === undefined) delete process.env.GROQ_MODEL;
+        else process.env.GROQ_MODEL = prevModel;
     }
 });

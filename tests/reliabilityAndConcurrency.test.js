@@ -13,18 +13,18 @@ process.env.UPLOAD_TEMP_DIR = TEST_UPLOAD_DIR;
 const TEST_MONGO_BASE_URI = process.env.TEST_MONGO_BASE_URI || "mongodb://127.0.0.1:27017";
 const TEST_MONGO_URI = `${TEST_MONGO_BASE_URI}/ai-resume-analyzer-test-p207`;
 
-// Controlled Gemini mock reacting by resume content to simulate 429, 503, timeout, and success concurrently
+// Controlled Groq mock reacting by resume content to simulate 429, 503, timeout, and success concurrently
 const realAi = require("../utils/aiFeedback");
 const aiFeedbackPath = path.resolve(__dirname, "../utils/aiFeedback.js");
 const dynamicAiStub = async (resumeText) => {
     if (resumeText.includes("SIMULATE_429")) {
-        throw new realAi.AiServiceError("Gemini quota exceeded (429)", { status: 429, code: "GEMINI_RATE_LIMITED", retryable: false });
+        throw new realAi.AiServiceError("Groq quota exceeded (429)", { status: 429, code: "GROQ_RATE_LIMITED", retryable: false });
     }
     if (resumeText.includes("SIMULATE_503")) {
-        throw new realAi.AiServiceError("Gemini unavailable (503)", { status: 503, code: "GEMINI_UNAVAILABLE", retryable: true });
+        throw new realAi.AiServiceError("Groq unavailable (503)", { status: 503, code: "GROQ_UNAVAILABLE", retryable: true });
     }
     if (resumeText.includes("SIMULATE_TIMEOUT")) {
-        throw new realAi.AiServiceError("Gemini timed out (504)", { status: 504, code: "GEMINI_TIMEOUT", retryable: true });
+        throw new realAi.AiServiceError("Groq timed out (504)", { status: 504, code: "GROQ_TIMEOUT", retryable: true });
     }
     await new Promise((r) => setTimeout(r, 25));
     return {
@@ -162,15 +162,15 @@ test("P2-07: concurrent uploads, duplicate requests, AI 429/503/timeout partial 
     assert.strictEqual(responses[2].status, 200);
     assert.strictEqual(bodies[2].matchScore, 40);
     assert.strictEqual(bodies[2].aiFeedback, null);
-    assert.strictEqual(bodies[2].aiError.code, "GEMINI_RATE_LIMITED");
+    assert.strictEqual(bodies[2].aiError.code, "GROQ_RATE_LIMITED");
 
     assert.strictEqual(responses[3].status, 200);
     assert.strictEqual(bodies[3].matchScore, 40);
-    assert.strictEqual(bodies[3].aiError.code, "GEMINI_UNAVAILABLE");
+    assert.strictEqual(bodies[3].aiError.code, "GROQ_UNAVAILABLE");
 
     assert.strictEqual(responses[4].status, 200);
     assert.strictEqual(bodies[4].matchScore, 20);
-    assert.strictEqual(bodies[4].aiError.code, "GEMINI_TIMEOUT");
+    assert.strictEqual(bodies[4].aiError.code, "GROQ_TIMEOUT");
 
     // Malformed & spoofed PDFs reject cleanly under concurrent load
     assert.strictEqual(responses[5].status, 400);

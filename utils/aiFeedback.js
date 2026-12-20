@@ -1,5 +1,4 @@
-const { GoogleGenAI, Type } = require("@google/genai");
-
+const DEFAULT_GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 const DEFAULT_MAX_503_RETRIES = 2;
 const MAX_ALLOWED_503_RETRIES = 5;
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
@@ -24,36 +23,6 @@ Return ONLY a single valid JSON object strictly matching this schema:
   "suggestions": ["Actionable improvement 1", "Actionable improvement 2"],
   "careerAdvice": "Targeted career trajectory and growth recommendation."
 }`;
-
-const FEEDBACK_RESPONSE_SCHEMA = {
-    type: Type.OBJECT,
-    properties: {
-        summary: {
-            type: Type.STRING,
-            description: "Professional overview of the candidate's profile in 3-4 concise sentences."
-        },
-        strengths: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "Key strengths identified from the candidate's resume for the target role."
-        },
-        missingSkills: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "Specific missing technical or domain skills for the target role."
-        },
-        suggestions: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "Actionable resume improvements for the target role."
-        },
-        careerAdvice: {
-            type: Type.STRING,
-            description: "Targeted career trajectory and growth recommendation."
-        }
-    },
-    required: ["summary", "strengths", "missingSkills", "suggestions", "careerAdvice"]
-};
 
 class AiServiceError extends Error {
     constructor(message, { status = 502, code = "AI_SERVICE_ERROR", retryable = false, cause } = {}) {
@@ -85,6 +54,7 @@ function sanitizeErrorMessage(rawMessage) {
 
     return text
         .replace(/([?&](?:key|api_key)=)[^&\s"']+/gi, "$1[REDACTED]")
+        .replace(/gsk_[0-9A-Za-z_-]{10,}/g, "[REDACTED]")
         .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[REDACTED]")
         .replace(/AQ\.[0-9A-Za-z._-]{10,}/g, "[REDACTED]")
         .replace(/(Bearer\s+)\S+/gi, "$1[REDACTED]")
@@ -117,28 +87,27 @@ function extractHttpStatus(error) {
         if (typeof embeddedCode === "number" && embeddedCode >= 400 && embeddedCode < 600) {
             return embeddedCode;
         }
-        const embeddedStatus = String(parsed?.error?.status || parsed?.status || "").toUpperCase();
-        if (embeddedStatus === "UNAUTHENTICATED") return 401;
-        if (embeddedStatus === "PERMISSION_DENIED") return 403;
-        if (embeddedStatus === "NOT_FOUND") return 404;
-        if (embeddedStatus === "RESOURCE_EXHAUSTED") return 429;
-        if (embeddedStatus === "UNAVAILABLE") return 503;
-        if (embeddedStatus === "DEADLINE_EXCEEDED") return 504;
+        const embeddedType = String(parsed?.error?.type || parsed?.error?.code || parsed?.status || "").toLowerCase();
+        if (embeddedType.includes("invalid_api_key") || embeddedType.includes("authentication")) return 401;
+        if (embeddedType.includes("permission") || embeddedType.includes("forbidden")) return 403;
+        if (embeddedType.includes("model_not_found") || embeddedType.includes("not_found")) return 404;
+        if (embeddedType.includes("rate_limit")) return 429;
+        if (embeddedType.includes("unavailable") || embeddedType.includes("overloaded")) return 503;
     } catch (_) {
         // Not a JSON body
     }
 
-    if (/\b401\b|UNAUTHENTICATED/i.test(rawMsg)) return 401;
+    if (/\b401\b|invalid_api_key|UNAUTHENTICATED/i.test(rawMsg)) return 401;
     if (/\b403\b|PERMISSION_DENIED/i.test(rawMsg)) return 403;
-    if (/\b404\b|NOT_FOUND/i.test(rawMsg)) return 404;
-    if (/\b429\b|RESOURCE_EXHAUSTED/i.test(rawMsg)) return 429;
+    if (/\b404\b|model_not_found|NOT_FOUND/i.test(rawMsg)) return 404;
+    if (/\b429\b|rate_limit|RESOURCE_EXHAUSTED/i.test(rawMsg)) return 429;
     if (/\b503\b|UNAVAILABLE/i.test(rawMsg)) return 503;
     if (/\b504\b|DEADLINE_EXCEEDED/i.test(rawMsg)) return 504;
 
     return null;
 }
 
-function classifyGeminiError(error) {
+function classifyAiError(error) {
     if (error instanceof AiServiceError) {
         return error;
     }
@@ -146,7 +115,7 @@ function classifyGeminiError(error) {
     const errName = String(error?.name || "");
     const rawMsg = String(error?.message || "");
     const status = extractHttpStatus(error);
-    const safeDetail = sanitizeErrorMessage(rawMsg) || "Unknown Gemini API error";
+    const safeDetail = sanitizeErrorMessage(rawMsg) || "Unknown Groq API error";
 
     if (
         status === 504 ||
@@ -156,92 +125,106 @@ function classifyGeminiError(error) {
         /timed?\s*out|aborted/i.test(rawMsg)
     ) {
         return new AiServiceError(
-            "Gemini feedback request timed out. Please retry.",
-            { status: 504, code: "GEMINI_TIMEOUT", retryable: true, cause: error }
+            "Groq feedback request timed out. Please retry.",
+            { status: 504, code: "GROQ_TIMEOUT", retryable: true, cause: error }
         );
     }
 
     if (status === 401) {
         return new AiServiceError(
-            "Gemini API authentication failed (401 Unauthorized). Check GEMINI_API_KEY.",
-            { status: 401, code: "GEMINI_UNAUTHORIZED", retryable: false, cause: error }
+            "Groq API authentication failed (401 Unauthorized). Check GROQ_API_KEY.",
+            { status: 401, code: "GROQ_UNAUTHORIZED", retryable: false, cause: error }
         );
     }
 
     if (status === 403) {
         return new AiServiceError(
-            "Gemini API access forbidden (403 Forbidden). Verify API key permissions and free-tier model access.",
-            { status: 403, code: "GEMINI_FORBIDDEN", retryable: false, cause: error }
+            "Groq API access forbidden (403 Forbidden). Verify API key permissions and model access.",
+            { status: 403, code: "GROQ_FORBIDDEN", retryable: false, cause: error }
         );
     }
 
     if (status === 404) {
         return new AiServiceError(
-            "Configured Gemini model is unavailable or not found (404). Check GEMINI_MODEL.",
-            { status: 503, code: "GEMINI_MODEL_UNAVAILABLE", retryable: false, cause: error }
+            "Configured Groq model is unavailable or not found (404). Check GROQ_MODEL.",
+            { status: 503, code: "GROQ_MODEL_UNAVAILABLE", retryable: false, cause: error }
         );
     }
 
     if (status === 429) {
         return new AiServiceError(
-            "Gemini API rate limit or free-tier quota exceeded (429 Too Many Requests). Try again later.",
-            { status: 429, code: "GEMINI_RATE_LIMITED", retryable: false, cause: error }
+            "Groq API rate limit or quota exceeded (429 Too Many Requests). Try again later.",
+            { status: 429, code: "GROQ_RATE_LIMITED", retryable: false, cause: error }
         );
     }
 
-    if (status === 503) {
+    if (status === 503 || status === 502) {
         return new AiServiceError(
-            "Gemini service temporarily unavailable (503 Service Unavailable).",
-            { status: 503, code: "GEMINI_UNAVAILABLE", retryable: true, cause: error }
+            "Groq service temporarily unavailable (503 Service Unavailable).",
+            { status: 503, code: "GROQ_UNAVAILABLE", retryable: true, cause: error }
         );
     }
 
     return new AiServiceError(
-        `Gemini feedback request failed${status ? ` (${status})` : ""}: ${safeDetail}`,
-        { status: status || 502, code: "GEMINI_REQUEST_FAILED", retryable: false, cause: error }
+        `Groq feedback request failed${status ? ` (${status})` : ""}: ${safeDetail}`,
+        { status: status || 502, code: "GROQ_REQUEST_FAILED", retryable: false, cause: error }
     );
 }
 
 function parseAndValidateFeedback(rawContent, finishReason) {
-    if (finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT" || finishReason === "RECITATION") {
+    const normalizedReason = String(finishReason || "").toUpperCase();
+    if (
+        normalizedReason === "CONTENT_FILTER" ||
+        normalizedReason === "SAFETY" ||
+        normalizedReason === "PROHIBITED_CONTENT" ||
+        normalizedReason === "RECITATION"
+    ) {
         throw new AiServiceError(
-            `Gemini blocked feedback generation (${finishReason}).`,
-            { status: 422, code: "GEMINI_CONTENT_BLOCKED", retryable: false }
+            `Groq blocked feedback generation (${finishReason}).`,
+            { status: 422, code: "GROQ_CONTENT_BLOCKED", retryable: false }
         );
     }
 
     if (!rawContent || typeof rawContent !== "string" || !rawContent.trim()) {
         throw new AiServiceError(
-            "Empty AI response received from Gemini.",
-            { status: 502, code: "GEMINI_EMPTY_RESPONSE", retryable: false }
+            "Empty AI response received from Groq.",
+            { status: 502, code: "GROQ_EMPTY_RESPONSE", retryable: false }
+        );
+    }
+
+    const sanitizedContent = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    if (!sanitizedContent) {
+        throw new AiServiceError(
+            "Empty AI response received from Groq.",
+            { status: 502, code: "GROQ_EMPTY_RESPONSE", retryable: false }
         );
     }
 
     let parsed;
     try {
-        parsed = JSON.parse(rawContent);
+        parsed = JSON.parse(sanitizedContent);
     } catch (_) {
-        const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
+        const jsonMatch = sanitizedContent.match(/\{[\s\S]*\}/);
         if (!jsonMatch) {
             throw new AiServiceError(
-                "Invalid AI response from Gemini: no valid JSON object found.",
-                { status: 502, code: "GEMINI_INVALID_JSON", retryable: false }
+                "Invalid AI response from Groq: no valid JSON object found.",
+                { status: 502, code: "GROQ_INVALID_JSON", retryable: false }
             );
         }
         try {
             parsed = JSON.parse(jsonMatch[0]);
         } catch (parseErr) {
             throw new AiServiceError(
-                "Invalid AI response from Gemini: failed to parse JSON.",
-                { status: 502, code: "GEMINI_INVALID_JSON", retryable: false, cause: parseErr }
+                "Invalid AI response from Groq: failed to parse JSON.",
+                { status: 502, code: "GROQ_INVALID_JSON", retryable: false, cause: parseErr }
             );
         }
     }
 
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new AiServiceError(
-            "Invalid AI response from Gemini: expected JSON object.",
-            { status: 502, code: "GEMINI_INVALID_SCHEMA", retryable: false }
+            "Invalid AI response from Groq: expected JSON object.",
+            { status: 502, code: "GROQ_INVALID_SCHEMA", retryable: false }
         );
     }
 
@@ -258,8 +241,8 @@ function parseAndValidateFeedback(rawContent, finishReason) {
 
     if (!summary || !careerAdvice) {
         throw new AiServiceError(
-            "Incomplete AI response from Gemini: missing required summary or careerAdvice.",
-            { status: 502, code: "GEMINI_INCOMPLETE_RESPONSE", retryable: false }
+            "Incomplete AI response from Groq: missing required summary or careerAdvice.",
+            { status: 502, code: "GROQ_INCOMPLETE_RESPONSE", retryable: false }
         );
     }
 
@@ -272,15 +255,63 @@ function parseAndValidateFeedback(rawContent, finishReason) {
     };
 }
 
-function getGeminiConfig() {
-    const apiKey = typeof process.env.GEMINI_API_KEY === "string"
-        ? process.env.GEMINI_API_KEY.trim()
+function getGroqConfig() {
+    const apiKey = typeof process.env.GROQ_API_KEY === "string"
+        ? process.env.GROQ_API_KEY.trim()
         : "";
-    const model = typeof process.env.GEMINI_MODEL === "string"
-        ? process.env.GEMINI_MODEL.trim()
+    const model = typeof process.env.GROQ_MODEL === "string"
+        ? process.env.GROQ_MODEL.trim()
         : "";
+    const baseUrl = (typeof process.env.GROQ_API_BASE_URL === "string" && process.env.GROQ_API_BASE_URL.trim())
+        ? process.env.GROQ_API_BASE_URL.trim().replace(/\/+$/, "")
+        : DEFAULT_GROQ_BASE_URL;
 
-    return { apiKey, model };
+    return { apiKey, model, baseUrl };
+}
+
+function createGroqFetchClient({ apiKey, baseUrl = DEFAULT_GROQ_BASE_URL, fetcher = fetch }) {
+    return {
+        chat: {
+            completions: {
+                create: async (payload, reqOptions = {}) => {
+                    const response = await fetcher(`${baseUrl}/chat/completions`, {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Authorization: `Bearer ${apiKey}`
+                        },
+                        body: JSON.stringify(payload),
+                        signal: reqOptions.signal
+                    });
+
+                    const rawBody = await response.text();
+                    let parsedBody = null;
+                    try {
+                        parsedBody = rawBody ? JSON.parse(rawBody) : null;
+                    } catch (_) {
+                        parsedBody = null;
+                    }
+
+                    if (!response.ok) {
+                        const errMsg = parsedBody?.error?.message || rawBody || `HTTP ${response.status}`;
+                        const httpErr = new Error(errMsg);
+                        httpErr.status = response.status;
+                        httpErr.code = parsedBody?.error?.code;
+                        throw httpErr;
+                    }
+
+                    if (!parsedBody || typeof parsedBody !== "object") {
+                        throw new AiServiceError(
+                            "Invalid non-JSON payload received from Groq API.",
+                            { status: 502, code: "GROQ_INVALID_JSON", retryable: false }
+                        );
+                    }
+
+                    return parsedBody;
+                }
+            }
+        }
+    };
 }
 
 function sleep(ms) {
@@ -294,8 +325,8 @@ function callWithTimeout(fn, timeoutMs) {
         timer = setTimeout(() => {
             controller.abort();
             reject(new AiServiceError(
-                `Gemini feedback request timed out after ${timeoutMs}ms.`,
-                { status: 504, code: "GEMINI_TIMEOUT", retryable: true }
+                `Groq feedback request timed out after ${timeoutMs}ms.`,
+                { status: 504, code: "GROQ_TIMEOUT", retryable: true }
             ));
         }, timeoutMs);
         if (typeof timer.unref === "function") timer.unref();
@@ -308,14 +339,14 @@ function callWithTimeout(fn, timeoutMs) {
 }
 
 /**
- * Generates ATS evaluation feedback using Google Gemini (@google/genai) with structured JSON output.
+ * Generates ATS evaluation feedback using the Groq Chat Completions API (JSON object mode).
  * Enforces prompt injection defenses, request timeouts, schema validation, explicit error handling
  * (401/403/404/429/503/504), and bounded retries with exponential backoff + jitter for transient failures.
  * Never returns fabricated fallback feedback.
  *
  * @param {string} resumeText - Candidate resume text with preserved casing.
  * @param {string} role - Target job role title.
- * @param {Object} [options] - Optional execution overrides (timeoutMs, totalDeadlineMs, max503Retries, client, model).
+ * @param {Object} [options] - Optional execution overrides (timeoutMs, totalDeadlineMs, max503Retries, client, model, fetcher).
  * @returns {Promise<Object>} Validated feedback object with summary, strengths, missingSkills, suggestions, careerAdvice.
  */
 async function generateFeedback(resumeText, role, options = {}) {
@@ -326,19 +357,19 @@ async function generateFeedback(resumeText, role, options = {}) {
         );
     }
 
-    const { apiKey, model: envModel } = getGeminiConfig();
+    const { apiKey, model: envModel, baseUrl } = getGroqConfig();
     const model = typeof options.model === "string" && options.model.trim()
         ? options.model.trim()
         : envModel;
 
     if (!model) {
         throw new AiServiceError(
-            "GEMINI_MODEL is not configured in environment.",
-            { status: 500, code: "GEMINI_MODEL_MISSING", retryable: false }
+            "GROQ_MODEL is not configured in environment.",
+            { status: 500, code: "GROQ_MODEL_MISSING", retryable: false }
         );
     }
 
-    const envTimeout = Number(process.env.GEMINI_TIMEOUT_MS);
+    const envTimeout = Number(process.env.GROQ_TIMEOUT_MS);
     const requestTimeoutMs = typeof options.timeoutMs === "number" && options.timeoutMs > 0
         ? options.timeoutMs
         : (Number.isFinite(envTimeout) && envTimeout >= 1000 ? Math.min(60000, envTimeout) : DEFAULT_REQUEST_TIMEOUT_MS);
@@ -351,13 +382,14 @@ async function generateFeedback(resumeText, role, options = {}) {
     if (!client) {
         if (!apiKey) {
             throw new AiServiceError(
-                "GEMINI_API_KEY is not configured in environment.",
-                { status: 500, code: "GEMINI_API_KEY_MISSING", retryable: false }
+                "GROQ_API_KEY is not configured in environment.",
+                { status: 500, code: "GROQ_API_KEY_MISSING", retryable: false }
             );
         }
-        client = new GoogleGenAI({
+        client = createGroqFetchClient({
             apiKey,
-            httpOptions: { timeout: requestTimeoutMs }
+            baseUrl,
+            fetcher: typeof options.fetcher === "function" ? options.fetcher : fetch
         });
     }
 
@@ -376,7 +408,7 @@ async function generateFeedback(resumeText, role, options = {}) {
 ${sanitizedResumeText}
 </resume_content>
 
-Analyze the candidate's resume strictly against the target role "${sanitizedRole}". Output the requested JSON object.`;
+Analyze the candidate's resume strictly against the target role "${sanitizedRole}". Output only the requested JSON object.`;
 
     const requestedRetries = Number.isInteger(options.max503Retries)
         ? options.max503Retries
@@ -394,33 +426,35 @@ Analyze the candidate's resume strictly against the target role "${sanitizedRole
         const remainingBudgetMs = totalDeadlineMs - elapsed;
         if (remainingBudgetMs <= 0) {
             throw new AiServiceError(
-                "Gemini feedback deadline exceeded.",
-                { status: 504, code: "GEMINI_TIMEOUT", retryable: true }
+                "Groq feedback deadline exceeded.",
+                { status: 504, code: "GROQ_TIMEOUT", retryable: true }
             );
         }
         const attemptTimeoutMs = Math.min(requestTimeoutMs, remainingBudgetMs);
 
         try {
             const response = await callWithTimeout(
-                (signal) => client.models.generateContent({
-                    model,
-                    contents: userPrompt,
-                    config: {
-                        systemInstruction: SYSTEM_INSTRUCTION,
+                (signal) => client.chat.completions.create(
+                    {
+                        model,
                         temperature: 0.2,
-                        responseMimeType: "application/json",
-                        responseSchema: FEEDBACK_RESPONSE_SCHEMA,
-                        abortSignal: signal,
-                        httpOptions: { timeout: attemptTimeoutMs }
-                    }
-                }),
+                        response_format: { type: "json_object" },
+                        messages: [
+                            { role: "system", content: SYSTEM_INSTRUCTION },
+                            { role: "user", content: userPrompt }
+                        ]
+                    },
+                    { signal, timeoutMs: attemptTimeoutMs }
+                ),
                 attemptTimeoutMs
             );
 
-            const finishReason = response?.candidates?.[0]?.finishReason;
-            return parseAndValidateFeedback(response?.text, finishReason);
+            const firstChoice = response?.choices?.[0];
+            const content = firstChoice?.message?.content;
+            const finishReason = firstChoice?.finish_reason;
+            return parseAndValidateFeedback(content, finishReason);
         } catch (error) {
-            const classified = classifyGeminiError(error);
+            const classified = classifyAiError(error);
 
             if (classified.retryable && attempt < maxRetries) {
                 const jitter = baseDelayMs > 0 ? Math.floor(Math.random() * Math.min(250, baseDelayMs)) : 0;
@@ -428,7 +462,7 @@ Analyze the candidate's resume strictly against the target role "${sanitizedRole
                 const remainingAfter = totalDeadlineMs - (Date.now() - startTime);
                 if (remainingAfter > delayMs + 50) {
                     console.warn(
-                        `GEMINI RETRY [${attempt + 1}/${maxRetries}]: ${classified.code}. Retrying in ${delayMs}ms.`
+                        `GROQ RETRY [${attempt + 1}/${maxRetries}]: ${classified.code}. Retrying in ${delayMs}ms.`
                     );
                     await sleep(delayMs);
                     continue;
@@ -437,8 +471,8 @@ Analyze the candidate's resume strictly against the target role "${sanitizedRole
 
             if (classified.status === 503 && maxRetries > 0 && attempt === maxRetries) {
                 throw new AiServiceError(
-                    `Gemini service temporarily unavailable (503 Service Unavailable) after ${maxRetries} retries.`,
-                    { status: 503, code: "GEMINI_UNAVAILABLE", retryable: true, cause: classified.cause }
+                    `Groq service temporarily unavailable (503 Service Unavailable) after ${maxRetries} retries.`,
+                    { status: 503, code: "GROQ_UNAVAILABLE", retryable: true, cause: classified.cause }
                 );
             }
 
@@ -448,7 +482,7 @@ Analyze the candidate's resume strictly against the target role "${sanitizedRole
 }
 
 generateFeedback.AiServiceError = AiServiceError;
-generateFeedback.classifyGeminiError = classifyGeminiError;
+generateFeedback.classifyAiError = classifyAiError;
 generateFeedback.extractHttpStatus = extractHttpStatus;
 generateFeedback.sanitizeErrorMessage = sanitizeErrorMessage;
 generateFeedback.parseAndValidateFeedback = parseAndValidateFeedback;

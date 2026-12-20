@@ -3,7 +3,7 @@
   "info": {
     "title": "AI Resume Analyzer & Job Match API",
     "version": "1.0.0",
-    "description": "Modular MERN backend providing deterministic Option S2 ATS scoring, canonical skill normalization, consolidated job-role matching, custom job-description evaluation, isolated PDF upload processing, in-memory PDF report generation, historical resume comparison, and bounded Gemini qualitative coaching."
+    "description": "Modular MERN backend providing deterministic Option S2 ATS scoring, canonical skill normalization, consolidated job-role matching, custom job-description evaluation, isolated PDF upload processing, in-memory PDF report generation, historical resume comparison, and bounded Groq qualitative coaching."
   },
   "servers": [
     {
@@ -374,7 +374,7 @@
         },
         "responses": {
           "200": {
-            "description": "Deterministic ATS breakdown + AI qualitative feedback (or degraded aiError notice if Gemini failed)",
+            "description": "Deterministic ATS breakdown + AI qualitative feedback (or degraded aiError notice if Groq AI failed)",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ResumeAnalysisResponse" }

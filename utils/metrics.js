@@ -9,7 +9,7 @@ const metricsState = {
         totalMs: 0,
         maxMs: 0
     },
-    gemini: {
+    ai: {
         count: 0,
         successCount: 0,
         errorCount: 0,
@@ -32,13 +32,13 @@ function recordPdfTiming(durationMs, ok = true) {
     if (durationMs > metricsState.pdf.maxMs) metricsState.pdf.maxMs = durationMs;
 }
 
-function recordGeminiTiming(durationMs, { ok = true, isTimeout = false } = {}) {
-    metricsState.gemini.count++;
-    if (ok) metricsState.gemini.successCount++;
-    else metricsState.gemini.errorCount++;
-    if (isTimeout) metricsState.gemini.timeoutCount++;
-    metricsState.gemini.totalMs += durationMs;
-    if (durationMs > metricsState.gemini.maxMs) metricsState.gemini.maxMs = durationMs;
+function recordAiTiming(durationMs, { ok = true, isTimeout = false } = {}) {
+    metricsState.ai.count++;
+    if (ok) metricsState.ai.successCount++;
+    else metricsState.ai.errorCount++;
+    if (isTimeout) metricsState.ai.timeoutCount++;
+    metricsState.ai.totalMs += durationMs;
+    if (durationMs > metricsState.ai.maxMs) metricsState.ai.maxMs = durationMs;
 }
 
 function recordDbError() {
@@ -55,9 +55,9 @@ function getSnapshot() {
             ...metricsState.pdf,
             avgMs: metricsState.pdf.count > 0 ? Math.round(metricsState.pdf.totalMs / metricsState.pdf.count) : 0
         },
-        gemini: {
-            ...metricsState.gemini,
-            avgMs: metricsState.gemini.count > 0 ? Math.round(metricsState.gemini.totalMs / metricsState.gemini.count) : 0
+        ai: {
+            ...metricsState.ai,
+            avgMs: metricsState.ai.count > 0 ? Math.round(metricsState.ai.totalMs / metricsState.ai.count) : 0
         }
     };
 }
@@ -68,13 +68,13 @@ function resetMetrics() {
     metricsState.requestErrors5xx = 0;
     metricsState.dbErrors = 0;
     metricsState.pdf = { count: 0, errorCount: 0, totalMs: 0, maxMs: 0 };
-    metricsState.gemini = { count: 0, successCount: 0, errorCount: 0, timeoutCount: 0, totalMs: 0, maxMs: 0 };
+    metricsState.ai = { count: 0, successCount: 0, errorCount: 0, timeoutCount: 0, totalMs: 0, maxMs: 0 };
 }
 
 module.exports = {
     recordHttpStatus,
     recordPdfTiming,
-    recordGeminiTiming,
+    recordAiTiming,
     recordDbError,
     getSnapshot,
     resetMetrics

@@ -49,7 +49,7 @@ The Node.js / Express 5 backend (`index.js` exporting `createApp(options)` + def
    - `pdf-parse` (`PDFParse`) page metadata via `getInfo()` rejects `> 20` pages before rendering full page text.
    - Enforces `10s` extraction timeout (`Promise.race`) and `200,000` extracted character ceiling.
 3. **Zero-Residue Lifecycle:**
-   - `services/analysisService.js` validates role existence *before* heavy parsing if possible, unlinks temp files inside a `finally` / pre-LLM step **immediately** after text extraction (never waiting up to 45s for Gemini), and generates PDF downloads (`utils/pdfReportGenerator.js`) purely in memory as a `Buffer`.
+   - `services/analysisService.js` validates role existence *before* heavy parsing if possible, unlinks temp files inside a `finally` / pre-LLM step **immediately** after text extraction (never waiting up to 45s for external AI calls), and generates PDF downloads (`utils/pdfReportGenerator.js`) purely in memory as a `Buffer`.
 
 ---
 
@@ -67,10 +67,10 @@ The Node.js / Express 5 backend (`index.js` exporting `createApp(options)` + def
 
 ---
 
-## 5. Gemini Integration & Resilience (`P1-06`, `P2-07`)
+## 5. Groq AI Integration & Resilience (`P1-06`, `P2-07`, `ADR-018`)
 
-`utils/aiFeedback.js` wraps `@google/genai`:
-- Default free-tier model: `gemini-3.6-flash` (`GEMINI_MODEL`).
+`utils/aiFeedback.js` calls the Groq Chat Completions API via zero-dependency native `fetch`:
+- Default model: `openai/gpt-oss-120b` (`GROQ_MODEL`, using `response_format: { type: "json_object" }` and `<think>` block stripping).
 - `25,000 ms` per-attempt timeout enforced with `AbortController` + `Promise.race`, nested inside a `45,000 ms` total pipeline budget.
 - Up to `2` retries with exponential backoff + jitter strictly for transient `503` / `504` / timeout errors.
 - Instant fail-fast (zero wasted retries) on `401`, `403`, `404` (invalid/deprecated model), `429` (rate limit/quota), or malformed JSON schema responses, redacting credentials from logs.
@@ -82,5 +82,5 @@ The Node.js / Express 5 backend (`index.js` exporting `createApp(options)` + def
 
 - **Authentication & Authorization:** `authController` enforces type/length checks and normalized email lookup (`409` on duplicate). `authMiddleware.protect` verifies JWT signatures and validates `mongoose.Types.ObjectId.isValid(decoded.id)`. Every private query scopes strictly by `{ _id, user: userId }` returning `400` on malformed ObjectIds and `404` on non-owned documents (preventing BOLA/IDOR enumeration).
 - **API Edge Protection:** `helmet()`, strict `CORS_ORIGIN` check in production, `256kb` JSON/urlencoded limits (`413`), sliding-window rate limiters (`120/min` global `/api`, `25/15m` `/api/auth`, `30/15m` `/api/analyze` emitting `429` + `Retry-After`), and centralized `errorHandler` sanitizing `5xx` internals.
-- **Observability:** `requestContext` assigns `X-Request-Id`; `utils/logger.js` outputs single-line structured JSON while recursively redacting `password`, `token`, `authorization`, `gemini_api_key`, `jwt_secret`, `resumeText`, and `rawText`; `/api/health` and `/api/ready` expose live readiness and PDF/Gemini/DB latency metrics.
+- **Observability:** `requestContext` assigns `X-Request-Id`; `utils/logger.js` outputs single-line structured JSON while recursively redacting `password`, `token`, `authorization`, `api_key`, `gsk_...`, `jwt_secret`, `resumeText`, and `rawText`; `/api/health` and `/api/ready` expose live readiness and PDF/AI/DB latency metrics.
 - **CI/CD:** `.github/workflows/ci.yml` executes `npm run lint`, `npm --prefix client run lint`, `npm test` (unit), `npm run test:integration` (against ephemeral `mongo:7`), and `npm --prefix client run build` on every push and pull request.

@@ -7,6 +7,7 @@ function redactValue(key, value, depth = 0) {
     }
     if (typeof value === "string") {
         return value
+            .replace(/gsk_[0-9A-Za-z_-]{10,}/g, "[REDACTED]")
             .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[REDACTED]")
             .replace(/(Bearer\s+)\S+/gi, "$1[REDACTED]")
             .replace(/([?&](?:key|api_key|app_key|app_id)=)[^&\s"']+/gi, "$1[REDACTED]");

@@ -137,7 +137,7 @@ export default function Analyze() {
 
             <header className="space-y-2">
                 <p className="text-xs font-medium text-sky-400">
-                    Deterministic Option S2 ATS + Gemini Coaching
+                    Deterministic Option S2 ATS + AI Coaching
                 </p>
                 <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-slate-50">
                     Analyze your Resume
@@ -383,7 +383,7 @@ export default function Analyze() {
                     className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-8 text-center text-slate-300 space-y-2"
                 >
                     <p className="text-sm font-medium animate-pulse">
-                        Validating PDF structure, extracting verified skills, and requesting Gemini feedback…
+                        Validating PDF structure, extracting verified skills, and generating AI feedback…
                     </p>
                     <p className="text-xs text-slate-400">
                         Your deterministic ATS score is preserved even if the AI model times out.
@@ -407,7 +407,7 @@ export default function Analyze() {
                                 </h2>
                                 <p className="text-sm text-amber-100/80">
                                     {result.aiError?.message ||
-                                        "Gemini feedback could not be generated for this request. Your deterministic ATS score and detected skills remain valid."}
+                                        "AI feedback could not be generated for this request. Your deterministic ATS score and detected skills remain valid."}
                                 </p>
                             </div>
                             {canSubmit && (
@@ -503,7 +503,7 @@ export default function Analyze() {
                             <div className="flex items-center gap-2">
                                 <Sparkles className="w-4 h-4 text-sky-400" aria-hidden="true" />
                                 <h2 className="text-lg font-semibold text-slate-100">
-                                    Qualitative Gemini Feedback
+                                    Qualitative AI Feedback
                                 </h2>
                             </div>
                             <div className="grid md:grid-cols-2 gap-6">

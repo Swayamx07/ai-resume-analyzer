@@ -13,13 +13,13 @@ process.env.UPLOAD_TEMP_DIR = TEST_UPLOAD_DIR;
 const TEST_MONGO_BASE_URI = process.env.TEST_MONGO_BASE_URI || "mongodb://127.0.0.1:27017";
 const TEST_MONGO_URI = `${TEST_MONGO_BASE_URI}/ai-resume-analyzer-test-p106`;
 
-// Stub utils/aiFeedback.js to simulate a failing 503 Gemini outage
+// Stub utils/aiFeedback.js to simulate a failing 503 Groq outage
 const realAi = require("../utils/aiFeedback");
 const aiFeedbackPath = path.resolve(__dirname, "../utils/aiFeedback.js");
 const failingStub = async () => {
     throw new realAi.AiServiceError(
-        "Gemini service temporarily unavailable (503 Service Unavailable) after 2 retries.",
-        { status: 503, code: "GEMINI_UNAVAILABLE", retryable: true }
+        "Groq service temporarily unavailable (503 Service Unavailable) after 2 retries.",
+        { status: 503, code: "GROQ_UNAVAILABLE", retryable: true }
     );
 };
 Object.assign(failingStub, realAi);
@@ -105,7 +105,7 @@ test.after(async () => {
     fs.rmSync(TEST_UPLOAD_DIR, { recursive: true, force: true });
 });
 
-test("P1-06 integration: POST /api/analyze degrades gracefully on Gemini failure and guards legacy scripts", async () => {
+test("P1-06 integration: POST /api/analyze degrades gracefully on AI provider failure and guards legacy scripts", async () => {
     const form = new FormData();
     form.append("resume", new Blob([buildSyntheticPdf()], { type: "application/pdf" }), "degraded.pdf");
     form.append("roleKey", "full-stack-developer");
@@ -123,7 +123,7 @@ test("P1-06 integration: POST /api/analyze degrades gracefully on Gemini failure
     assert.deepStrictEqual(body.missingSkills, ["python"]);
     assert.strictEqual(body.aiFeedback, null);
     assert.strictEqual(body.aiError.status, 503);
-    assert.strictEqual(body.aiError.code, "GEMINI_UNAVAILABLE");
+    assert.strictEqual(body.aiError.code, "GROQ_UNAVAILABLE");
     assert.strictEqual(body.aiError.retryable, true);
 
     const saved = await Resume.findById(body._id).lean();

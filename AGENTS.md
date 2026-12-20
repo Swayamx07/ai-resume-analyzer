@@ -83,8 +83,8 @@ A backup file existing is not enough: verify that it is readable and contains th
 - Scope private database reads, updates, and deletes to the authenticated owner.
 - Treat uploaded files, filenames, PDF contents, user input, and LLM output as untrusted.
 - Do not claim the app is secure without a documented audit and tests.
-- Keep Gemini API calls on the backend; do not expose the key to the browser.
-- The current Gemini Free Tier is a development constraint, not a production SLA or privacy guarantee. Re-check provider terms and quotas before production use.
+- Keep LLM API calls (currently Groq) on the backend; do not expose the API key to the browser.
+- The current free-tier LLM quota (Groq) is a development constraint, not a production SLA or privacy guarantee. Re-check provider terms and quotas before production use.
 
 ## 6. Product and domain invariants
 
@@ -96,7 +96,7 @@ A backup file existing is not enough: verify that it is readable and contains th
 - Generic requirements must not be silently satisfied by broad category inference.
 - Certifications are separate from technical skill scoring.
 - The CSV does not provide a separate optional-skills column; do not invent optional skills from certifications.
-- ATS scores are deterministic and explainable. Gemini may explain results but must not invent or determine the numerical score.
+- ATS scores are deterministic and explainable. The LLM (Groq) may explain results but must not invent or determine the numerical score.
 - If a role has no verifiable requirements, show a review-needed status rather than a misleading percentage.
 - If only some requirements are verifiable, label the score as a partial/verified-skills evaluation.
 - Preserve historical resume analyses. Do not silently recalculate old scores or overwrite historical feedback.

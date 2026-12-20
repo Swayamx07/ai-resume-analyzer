@@ -20,7 +20,7 @@ flowchart TB
 
     TempDisk["OS Temp Directory (os.tmpdir()/ai-resume-analyzer-uploads, random filenames, safeUnlink pre-LLM)"]
     MongoDB["MongoDB / Atlas M0: users, jobroles (351 consolidated), resumes (indexed user+createdAt), savedjobs (indexed user+createdAt, user+link)"]
-    Gemini["Google Gemini API via @google/genai (gemini-3.6-flash, 25s timeout, 45s cap, bounded retries)"]
+    Groq["Groq Chat Completions API via Node fetch (openai/gpt-oss-120b, 25s timeout, 45s cap, bounded retries)"]
     Adzuna["Adzuna India Jobs REST API (authenticated server-side query)"]
 
     Browser -->|"HTTPS + Bearer JWT"| Edge
@@ -32,7 +32,7 @@ flowchart TB
     Services --> Repos
     Repos --> MongoDB
     Domain -->|"pdf-parse extraction then immediate unlink"| TempDisk
-    Services -->|"Degraded fallback preserved if AI fails"| Gemini
+    Services -->|"Degraded fallback preserved if AI fails"| Groq
     Services --> Adzuna
     Controllers --> ErrorMW
 ```
@@ -41,7 +41,7 @@ flowchart TB
 
 ## 2. End-to-End `/api/analyze` Request Sequence
 
-This sequence enforces `ADR-001` (deterministic scoring), `ADR-011` (temp PDF deletion before Gemini calls), and `ADR-015` (synchronous bounded execution):
+This sequence enforces `ADR-001` (deterministic scoring), `ADR-011` (temp PDF deletion before external AI calls), and `ADR-015` (synchronous bounded execution):
 
 ```mermaid
 sequenceDiagram
@@ -51,7 +51,7 @@ sequenceDiagram
     participant S as analysisService
     participant PDF as pdfParser & OS Temp
     participant ENG as Skill/Option S2/JD Engine
-    participant AI as Google Gemini (@google/genai)
+    participant AI as Groq Chat Completions (fetch)
     participant DB as MongoDB Repositories
 
     U->>MW: POST /api/analyze (Bearer JWT, PDF, Role or Job Description)
@@ -68,9 +68,9 @@ sequenceDiagram
     S->>PDF: await safeUnlink(req.file.path) immediately before AI call
     S->>ENG: skillExtractor + jdAnalyzer / role match + Option S2 score + recommendJobs
     S->>AI: generateFeedback(summary/skills/role, 25s timeout, 45s total cap)
-    alt Gemini 200 valid JSON
+    alt Groq 200 valid JSON
         AI-->>S: summary, strengths, missingSkills, suggestions, careerAdvice
-    else Gemini 429 / 503 / 504 / invalid JSON
+    else Groq 429 / 503 / 504 / invalid JSON
         AI-->>S: Safe redacted error (score untouched)
         S->>S: Set aiFeedback = null, aiError = { code, status, message }
     end
@@ -83,4 +83,4 @@ sequenceDiagram
 
 ## 3. Why Synchronous Execution Over Redis/BullMQ (`ADR-015`)
 
-Local benchmarks (`scripts/benchmarkSyncPipeline.js`, mocked 0ms AI on isolated MongoDB) measured PDF extraction + deterministic skill normalization + Option S2 scoring + MongoDB write at **`56 ms` average** (`128.6 ms` for 5 concurrent uploads). Network RTT to free-tier Gemini accounts for ~99% of end-to-end latency (`33.9s` live test). Bounding Gemini with an `AbortController` (`25s` single timeout / `45s` total cap) while immediately deleting temp PDFs avoids Redis/worker operational complexity for the current free-tier single-instance footprint.
+Local benchmarks (`scripts/benchmarkSyncPipeline.js`, mocked 0ms AI on isolated MongoDB) measured PDF extraction + deterministic skill normalization + Option S2 scoring + MongoDB write at **`56 ms` average** (`128.6 ms` for 5 concurrent uploads; re-verified at `24.4 ms` avg / `42.9 ms` concurrent). Network RTT to external free-tier LLM endpoints dominates end-to-end latency. Bounding AI requests with an `AbortController` (`25s` single timeout / `45s` total cap) while immediately deleting temp PDFs avoids Redis/worker operational complexity for the current free-tier single-instance footprint.

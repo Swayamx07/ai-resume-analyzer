@@ -9,9 +9,9 @@
 - **Decision:** Calculate the numeric skill-match score with deterministic code. Gemini may generate narrative explanations and career feedback, but must not determine or override the numeric score.
 - **Consequences:** Scoring logic requires strong curated requirements, canonical skill names, transparent denominators and regression tests.
 
-## ADR-002 — Use Google Gemini as the current development LLM provider
+## ADR-002 — Use Google Gemini as the current development LLM provider *(Superseded by ADR-018)*
 
-- **Status:** ACCEPTED for current development; production provider decision remains OPEN
+- **Status:** SUPERSEDED by `ADR-018` (2026-12-20); previously active during Phases 1–4 development
 - **Context:** The previous Groq model/key path failed; a Gemini API smoke test succeeded with `gemini-3.6-flash`.
 - **Decision:** The backend uses the Google Gen AI SDK (`@google/genai`) with environment configuration `GEMINI_API_KEY` and `GEMINI_MODEL`.
 - **Consequences / caveats:** Free-tier quotas and availability can change. The free tier is not an uptime guarantee or a production privacy guarantee. Re-check current provider terms, quotas, retention/data-use settings and budget before accepting real customer data. Never expose the key in frontend code or logs.
@@ -120,9 +120,16 @@
 - **Decision:** Maintain canonical schema in `docs/openapi.json` served via `routes/docsRoutes.js` (`GET /api/docs/openapi.json` and zero-CDN semantic HTML `GET /api/docs`), and prepare split free-tier deployment templates (`render.yaml` for Express backend with ephemeral temp cleanup + health check, `client/vercel.json` for Vite SPA rewrites, and `docs/DEPLOYMENT.md` for MongoDB Atlas M0 + CORS configuration).
 - **Consequences:** OpenAPI specification stays validated by automated unit tests (`tests/phase4DocsAndOpenApi.test.js`), works completely offline/under strict CSP, and incurs zero external cost while live publishing awaits explicit cloud credentials.
 
+## ADR-018 — Switch AI qualitative feedback provider from Gemini to Groq
+
+- **Status:** ACCEPTED and VERIFIED (2026-12-20, supersedes `ADR-002`)
+- **Context:** User requested switching from `GEMINI_API_KEY` (`@google/genai`) to Groq for qualitative resume feedback (`GROQ_API_KEY` / `GROQ_MODEL`).
+- **Decision:** Replace the `@google/genai` client in `utils/aiFeedback.js` with a zero-dependency Groq Chat Completions client over native Node `fetch` targeting `https://api.groq.com/openai/v1/chat/completions` (`GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, `response_format: { type: "json_object" }`), strip any `<think>` reasoning wrappers before parsing JSON, remove `@google/genai`, scrub `gsk_` secrets in both `aiFeedback.js` and `utils/logger.js`, rename metrics cleanly to `ai` in `utils/metrics.js`, and replace `test-gemini.mjs` with `test-groq.mjs`.
+- **Consequences:** Zero external AI SDK dependency bloat (`npm ci` lockfile kept synced), identical downstream contract (`summary`, `strengths`, `missingSkills`, `suggestions`, `careerAdvice`), deterministic Option S2 scores untouched, and `response_format: { type: "json_object" }` guarantees valid JSON across Groq models while `parseAndValidateFeedback()` enforces strict field presence. Free-tier rate limits (`429`) remain fail-fast and require no paid plan.
+
 ## Open decisions
 
-1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate free-tier limitations, provider data-use terms, quotas, reliability and cost before production.
+1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate Groq free-tier limitations, provider data-use terms, quotas, reliability and cost before production.
 2. **Actual job-description evaluation model:** ACCEPTED (`ADR-016`, `utils/jdAnalyzer.js`, `P3-01`).
 3. **Background processing:** DECIDED — keep synchronous bounded pipeline until live multi-tenant load requires Redis/BullMQ (`ADR-015`, `P3-03`).
 4. **Production hosting and storage:** TEMPLATES PREPARED (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`); LIVE PUBLISH BLOCKED pending explicit owner cloud account provisioning & authorization (`P4-01`).

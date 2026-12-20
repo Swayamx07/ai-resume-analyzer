@@ -104,18 +104,18 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
         const aiStart = Date.now();
         try {
             aiFeedback = await generateFeedback(resumeText, aiContextTitle);
-            metrics.recordGeminiTiming(Date.now() - aiStart, { ok: true, isTimeout: false });
+            metrics.recordAiTiming(Date.now() - aiStart, { ok: true, isTimeout: false });
         } catch (error) {
             const status = error.status || 500;
             const code = error.code || "AI_FEEDBACK_FAILED";
             const message = error.message || "AI feedback generation failed";
             const retryable = Boolean(error.retryable);
-            metrics.recordGeminiTiming(Date.now() - aiStart, {
+            metrics.recordAiTiming(Date.now() - aiStart, {
                 ok: false,
-                isTimeout: code === "GEMINI_TIMEOUT" || status === 504
+                isTimeout: code === "GROQ_TIMEOUT" || code === "GEMINI_TIMEOUT" || status === 504
             });
             console.error(`AI ERROR [${status} / ${code}]:`, message);
-            logger.warn("gemini_feedback_failed", { requestId, status, code, retryable });
+            logger.warn("ai_feedback_failed", { requestId, status, code, retryable });
             aiError = { status, code, message, retryable };
         }
 

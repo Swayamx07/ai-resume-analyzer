@@ -20,11 +20,11 @@
    - When `NODE_ENV=production`, `resolveAllowedOrigins()` requires an explicit comma-separated `CORS_ORIGIN` allowlist; unknown origins receive `403 CORS_FORBIDDEN`.
    - Never use wildcard `*` CORS alongside credentialed or `Authorization: Bearer` flows.
 2. **Temporary Upload Ephemerality (`config/multer.js` + `ADR-011`):**
-   - Render free web instances use ephemeral local storage. This application stores uploaded PDFs only in `os.tmpdir()/ai-resume-analyzer-uploads` (`UPLOAD_TEMP_DIR` optional override) during milliseconds of `pdf-parse` extraction and immediately invokes `safeUnlink` before calling Gemini.
+   - Render free web instances use ephemeral local storage. This application stores uploaded PDFs only in `os.tmpdir()/ai-resume-analyzer-uploads` (`UPLOAD_TEMP_DIR` optional override) during milliseconds of `pdf-parse` extraction and immediately invokes `safeUnlink` before calling the external AI API.
    - Downloadable ATS reports (`GET /api/resumes/:id/report`) are generated purely in memory (`utils/pdfReportGenerator.js`) and streamed directly—zero files persist on the web container disk.
 3. **Secrets & Privacy:**
-   - Supply `JWT_SECRET`, `MONGO_URI`, `GEMINI_API_KEY`, `ADZUNA_ID`, and `ADZUNA_KEY` only via provider dashboard secret vaults (`sync: false` in `render.yaml`). Never commit `.env`.
-   - Remember Gemini Developer Free Tier privacy limitations: obtain user consent and review provider data-use terms before allowing real user resumes in public production.
+   - Supply `JWT_SECRET`, `MONGO_URI`, `GROQ_API_KEY`, `ADZUNA_ID`, and `ADZUNA_KEY` only via provider dashboard secret vaults (`sync: false` in `render.yaml`). Never commit `.env`.
+   - Remember Groq Free Tier privacy limitations: obtain user consent and review provider data-use terms before allowing real user resumes in public production.
 4. **Rate Limiting Caveat (`ADR-013`):**
    - Current rate limiters (`middleware/rateLimit.js`) store counters in single-process memory. Free-tier single-instance deployment is compatible; if scaled horizontally later, migrate rate limiting and async analysis queues to Redis.
 
@@ -42,7 +42,7 @@
      ```
 2. **Deploy Backend on Render:**
    - Connect GitHub repository using `render.yaml` (`plan: free`, root directory `.`).
-   - Populate secrets (`MONGO_URI`, `JWT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.6-flash`, `CORS_ORIGIN=https://<your-vercel-domain>`, optional `ADZUNA_ID`, `ADZUNA_KEY`).
+   - Populate secrets (`MONGO_URI`, `JWT_SECRET`, `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, `CORS_ORIGIN=https://<your-vercel-domain>`, optional `ADZUNA_ID`, `ADZUNA_KEY`).
    - Confirm `GET https://<render-host>/api/health` returns `200 { status: "ok" }` and `GET https://<render-host>/api/ready` returns `200 { status: "ready", db: "connected" }`.
 3. **Deploy Frontend on Vercel:**
    - Set Root Directory to `client`.

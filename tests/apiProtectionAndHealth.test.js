@@ -106,12 +106,12 @@ test("P2-04 & P2-06: security headers, CORS, JSON limits, health/ready, rate lim
         token: "jwt.secret.token",
         resumeText: "Private personal resume details",
         url: "https://api.example.com?app_key=mySecretAppKey123&key=AIzaFakeSecretKey1234567890",
-        header: "Bearer myBearerSecret999"
+        header: "Bearer gsk_FakeGroqSecretKey1234567890"
     });
     assert.strictEqual(redacted.password, "[REDACTED]");
     assert.strictEqual(redacted.token, "[REDACTED]");
     assert.strictEqual(redacted.resumeText, "[REDACTED]");
     assert(!redacted.url.includes("mySecretAppKey123"));
     assert(!redacted.url.includes("AIzaFakeSecretKey"));
-    assert(!redacted.header.includes("myBearerSecret999"));
+    assert(!redacted.header.includes("gsk_FakeGroqSecretKey"));
 });

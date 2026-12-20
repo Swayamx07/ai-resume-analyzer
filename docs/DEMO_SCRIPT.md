@@ -1,6 +1,6 @@
 # Live Demonstration Script — AI Resume Analyzer
 
-> **Privacy & Data Rule:** Always run demonstrations using a disposable test account (`demo-candidate@example.com`) and synthetic PDF resumes (such as `synthetic-fullstack-resume.pdf`). Never expose real personal resumes, `.env` secrets, or Gemini API keys during screen recording.
+> **Privacy & Data Rule:** Always run demonstrations using a disposable test account (`demo-candidate@example.com`) and synthetic PDF resumes (such as `synthetic-fullstack-resume.pdf`). Never expose real personal resumes, `.env` secrets, or Groq API keys during screen recording.
 
 ---
 
@@ -21,7 +21,7 @@
 3. Walk through `<ScoreBreakdownCard>`:
    - Show the **Partial Evaluation (`Verified Skills Only`)** badge and CSV provenance (`Role key: full-stack-developer`, CSV rows `101, 275`).
    - Show the explicit Option S2 denominator formula (`matched / verifiable`) and **Unverifiable Generic Requirements** section separated cleanly from technical scoring.
-   - Show matched vs missing concrete skills, resume structure score (`sectionDetails`), and Gemini coaching cards (`AI Summary`, `Career Advice`, `AI Highlighted Strengths`, `Actionable Suggestions`).
+   - Show matched vs missing concrete skills, resume structure score (`sectionDetails`), and Groq coaching cards (`AI Summary`, `Career Advice`, `AI Highlighted Strengths`, `Actionable Suggestions`).
 4. Click **Download PDF Report** (`GET /api/resumes/:id/report`) and open the downloaded multi-section PDF report.
 
 ### Scene 4 — Custom Job Description Analysis (2:30 – 3:15)
@@ -45,6 +45,6 @@
 
 ### Scene 7 — Honest Known Limitations Closeout (4:30 – 5:00)
 State clearly during walkthrough Q&A:
-- Free-tier Gemini latency (~15–35s) is bounded by a `25s` timeout (`45s` cap); if Gemini throttles (`429`) or times out (`504`), the deterministic ATS score still saves and the UI renders a Retry banner (`P1-06`).
+- Free-tier Groq AI latency is bounded by a `25s` timeout (`45s` cap); if Groq throttles (`429`) or times out (`504`), the deterministic ATS score still saves and the UI renders a Retry banner (`P1-06`).
 - Role catalogue quality varies where `IT_Job_Roles_Skills.csv` rows have generic phrases; `155` roles carry `NEEDS_REVIEW` until audited (`docs/ROLE_DATA_AUDIT.md`).
 - API docs are live at `/api/docs` and `/api/docs/openapi.json`; deployment templates are ready (`render.yaml`, `client/vercel.json`) while live public hosting requires cloud provider authorization (`P4-01`).

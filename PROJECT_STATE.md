@@ -35,7 +35,7 @@ Build a reliable, secure, multi-user Resume Analysis Platform that:
 | PDF upload validation | **VERIFIED** | `config/multer.js` + `utils/pdfParser.js` enforce `.pdf` ext, PDF MIME, `5 MB` cap (`413`), null-byte/path-separator rejection, pure random filenames, strict byte-0 `%PDF-x.y` signature (blocking polyglots), `20`-page cap, `200k` char cap, blank-page rejection, and `10s` parse timeout (`tests/pdfUploadSecurity.test.js`). |
 | PDF cleanup and resource limits | **VERIFIED** | Uploads go to isolated `os.tmpdir()` (`UPLOAD_TEMP_DIR` overridable), unlinked immediately after `extractTextFromPDF` (before Gemini), awaited in `finally`, and `/uploads` static serving is absent (`404`). Verified zero leaked temp files in `tests/pdfUploadSecurity.test.js`. |
 | Auth validation, route hygiene & security hardening | **VERIFIED** (API protection) | `P1-02`, `P1-03`, and `P2-04` verified: `helmet()`, strict CORS, `256kb` JSON payload limit, zero-dependency sliding-window rate limiters (`auth`, `analyze`, `api`), centralized error middleware, and `.gitignore` exclusions (`tests/apiProtectionAndHealth.test.js`). |
-| Gemini provider integration & UX | **VERIFIED** (offline & API degraded mode) | `utils/aiFeedback.js` enforces `25s` request timeouts + `45s` total deadline + `AbortController`, `401`/`403`/`404`/`429` fail-fast + secret redaction, bounded `503`/`504` retries with jitter. `Analyze.jsx` surfaces errors, loading state, degraded-mode banner + Retry button, and hides blank AI cards (`tests/aiFeedback.test.js`, `tests/analyzeDegraded.integration.test.js`). |
+| AI provider integration & UX | **VERIFIED** (offline & API degraded mode; Groq live smoke **PENDING** user `.env` key) | `utils/aiFeedback.js` calls Groq Chat Completions (`GROQ_API_KEY`, `GROQ_MODEL`, zero external SDK via `fetch`) with `25s` timeouts + `45s` total deadline + `AbortController`, `401`/`403`/`404`/`429` fail-fast + `gsk_` secret redaction, bounded `503`/`504` retries with jitter. `Analyze.jsx` surfaces errors, loading state, degraded-mode banner + Retry button, and hides blank AI cards (`tests/aiFeedback.test.js`, `tests/analyzeDegraded.integration.test.js`). |
 | Full live PDF upload → API → Gemini → MongoDB flow after catalogue migration | **PARTIAL** (API **VERIFIED**; Browser **BLOCKED**) | Live HTTP `POST /api/analyze` (`Full Stack Developer`, isolated `ai-resume-analyzer-e2e` DB + live `gemini-3.6-flash`) **VERIFIED** (`58% (Verified skills only)`, `sourceRows: [101, 275]`, `aiFeedback` persisted). Interactive Chrome walkthrough **BLOCKED** (host `DevToolsActivePort` missing). |
 | Role data review | **VERIFIED** (Phase 1 audit) | All 351 consolidated roles & 9 priority roles audited against `IT_Job_Roles_Skills.csv` in `docs/ROLE_DATA_AUDIT.md`; missing concrete CSV extractor keys (`Maven`, `JUnit`, `J2EE`, `Ansible`, `ETL`, `Hadoop`, `Spark`, `Statistics`, `Power BI`, `Machine Learning`, `Deep Learning`, `Google Cloud`, `Natural Language Processing` -> `NLP`) added with zero collisions (`tests/roleDataQuality.test.js`). |
 | Recommendation skill normalization | **VERIFIED** | `utils/recommendJobs.js` now delegates directly to `calculateScore` + `skillResolver` (Option S2), excluding `NEEDS_REVIEW` roles and unifying alias matching (`tests/recommendJobs.test.js`). |
@@ -52,7 +52,7 @@ Build a reliable, secure, multi-user Resume Analysis Platform that:
 - Database: MongoDB + Mongoose (`^9.1.5`).
 - Authentication: JWT (`jsonwebtoken ^9.0.3`) + `bcrypt ^6.0.0` (`middleware/authMiddleware.js`, `controllers/authController.js`).
 - PDF upload & parsing: `multer ^2.0.2` (`config/multer.js`), pure-JS `pdf-parse ^2.4.5` (`utils/pdfParser.js`), plus zero-dependency PDF 1.4 export (`utils/pdfReportGenerator.js`).
-- LLM: Google Gemini Developer API via `@google/genai ^3.9.0`; `.env.example` configures `GEMINI_MODEL=gemini-3.6-flash` (unused legacy packages removed in `P1-07`).
+- LLM: Groq Chat Completions API via zero-dependency Node `fetch` (`GROQ_API_KEY`, `.env.example` configures `GROQ_MODEL=openai/gpt-oss-120b`, superseding `@google/genai` per `ADR-018`).
 - Source job-role dataset: `IT_Job_Roles_Skills.csv`.
 
 Never record actual API keys, secrets, or `.env` values in this file.
@@ -125,10 +125,10 @@ Executed consolidation operations (2026-12-13, **VERIFIED** via migration logs a
 
 ## 7. AI integration state
 
-- Provider: Gemini Developer API via backend `@google/genai ^3.9.0`.
-- Configured model env var: `GEMINI_MODEL` (`.env.example` and `test-gemini.mjs` fallback default to `gemini-3.6-flash`).
-- Offline suite (`tests/aiFeedback.test.js`) and integration degraded-mode/concurrency suites (`tests/analyzeDegraded.integration.test.js`, `tests/reliabilityAndConcurrency.test.js`) verify `401`/`403`/`404`/`429` fast-fail + secret redaction, `25s`/`45s` `AbortController` timeouts, bounded `503`/`504` retries with jitter, and graceful partial persistence without blocking ATS scores.
-- Live Gemini E2E verification (`P1-01` HTTP walkthrough) succeeded against isolated `ai-resume-analyzer-e2e` DB (`33,941 ms`, `gemini-3.6-flash`, `aiFeedback` persisted).
+- Provider: Groq Developer API (`https://api.groq.com/openai/v1/chat/completions`, zero extra SDK dependencies via native `fetch`, `ADR-018`).
+- Configured env vars: `GROQ_API_KEY` (secret) and `GROQ_MODEL` (`.env.example` and `test-groq.mjs` fallback default to `openai/gpt-oss-120b`).
+- Offline suite (`tests/aiFeedback.test.js`) and integration degraded-mode/concurrency suites (`tests/analyzeDegraded.integration.test.js`, `tests/reliabilityAndConcurrency.test.js`) verify `401`/`403`/`404`/`429` fast-fail + `gsk_` secret redaction, `25s`/`45s` `AbortController` timeouts, bounded `503`/`504` retries with jitter, and graceful partial persistence without blocking ATS scores.
+- Prior Gemini HTTP E2E verification (`33,941 ms`, `gemini-3.6-flash`) remains historical baseline before switching to Groq (`ADR-018`); live Groq verification runs via `node test-groq.mjs` once `GROQ_API_KEY` is populated in `.env`.
 - Free Tier quotas and privacy terms remain development constraints, not production guarantees.
 
 ## 8. Remaining open risks & blockers (verified 2026-12-13)
@@ -179,5 +179,12 @@ Executed consolidation operations (2026-12-13, **VERIFIED** via migration logs a
 - **Database operations:** Zero writes to live owner `ai-resume-analyzer` DB; read-only verification intact (`351` roles / `99` resumes / `5` users / `10` savedJobs).
 - **Commands/checks (Phase 4):** `npm run lint` (`67/67` passed), `npm test` (`14/14` passed), `npm run test:integration` (`8/8` passed), `node scripts/verifyConsolidatedDb.js` (passed), `npm --prefix client run lint` (`0` errors), `npm --prefix client run build` (`12.08s`, `2803` modules).
 - **Next task:** Owner review, interactive Chrome browser closeout (`P1-01` / `P4-06`), and optional cloud account setup (`P4-01`).
+
+### 2026-12-20 — Provider Switch from Gemini (`@google/genai`) to Groq (`ADR-018`)
+- **Status:** `PARTIAL` (offline unit & integration suites passed with mocked Groq responses; live Groq API call awaits `GROQ_API_KEY` in user's local `.env`)
+- **Changed files:** `utils/aiFeedback.js`, `utils/logger.js`, `utils/metrics.js`, `services/analysisService.js`, `client/src/pages/Analyze.jsx`, `package.json`, `package-lock.json`, `.env.example`, `.github/workflows/ci.yml`, `render.yaml`, `test-groq.mjs` (replaced `test-gemini.mjs`), `tests/{aiFeedback.test.js,analyzeDegraded.integration.test.js,apiProtectionAndHealth.test.js,phase4DocsAndOpenApi.test.js,reliabilityAndConcurrency.test.js}`, `AGENTS.md`, `DECISIONS.md` (`ADR-018`), `PROJECT_STATE.md`, `README.md`, and `docs/{ARCHITECTURE.md,DEMO_SCRIPT.md,DEPLOYMENT.md,TECHNICAL_DOCS.md,openapi.json}`.
+- **Database operations:** Zero writes by integration tests (ran against isolated `ai-resume-analyzer-test-*` DBs). Read-only check (`node scripts/verifyConsolidatedDb.js`) confirmed `351` consolidated roles intact and failed strictly at its backup-count assertion (`100 !== 99`) because 1 new live `Resume` record was added between 2026-12-13 and 2026-12-20.
+- **Commands/checks:** `npm uninstall @google/genai` (removed `34` packages), `npm run lint` (`67/67`), `npm test` (`14/14`), `npm run test:integration` (`8/8`), `npm --prefix client run lint` (`0` errors), `npm --prefix client run build` (`29.37s`, `2803` modules), `node scripts/verifyConsolidatedDb.js` (`351` roles verified, exit `1` on `100 !== 99` resume backup assertion).
+- **Next task:** User adds `GROQ_API_KEY` & `GROQ_MODEL` to `.env`, runs `node test-groq.mjs`, and stages/commits reviewed changes (`client/package-lock.json` remains excluded).
 
 After future approved tasks, append dated entries recording: date/task ID, status (`VERIFIED`, `PARTIAL`, `REPORTED`, `PENDING`, `BLOCKED`, `UNKNOWN`), changed files, DB operations, commands/tests with exact results, manual checks remaining, new issues, and next task.
