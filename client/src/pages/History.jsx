@@ -1,354 +1,371 @@
 import { useEffect, useId, useState } from "react";
-import { ArrowLeftRight, GitCompare, X } from "lucide-react";
 import API from "../api";
+import ScoreTrendChart from "../components/ScoreTrendChart";
 import ResumeHistoryTable from "../components/ResumeHistoryTable";
 import ScoreBreakdownCard from "../components/ScoreBreakdownCard";
-import ScoreTrendChart from "../components/ScoreTrendChart";
+import { BlurReveal, HeroBlurMount } from "../components/MotionReveal";
+import {
+  AlertCircle,
+  ArrowRight,
+  GitCompare,
+  Info,
+  Loader2,
+  X,
+} from "lucide-react";
 
 export default function History() {
-    const baseSelectId = useId();
-    const targetSelectId = useId();
+  const baseSelectId = useId();
+  const targetSelectId = useId();
 
-    const [resumes, setResumes] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [loadError, setLoadError] = useState("");
+  const [resumes, setResumes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-    const [selectedResume, setSelectedResume] = useState(null);
+  const [baseId, setBaseId] = useState("");
+  const [targetId, setTargetId] = useState("");
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState("");
+  const [comparison, setComparison] = useState(null);
 
-    const [baseId, setBaseId] = useState("");
-    const [targetId, setTargetId] = useState("");
-    const [comparing, setComparing] = useState(false);
-    const [compareError, setCompareError] = useState("");
-    const [comparison, setComparison] = useState(null);
+  const [inspectedResume, setInspectedResume] = useState(null);
 
-    useEffect(() => {
-        const fetchResumes = async () => {
-            setLoading(true);
-            setLoadError("");
-            try {
-                const res = await API.get("/resumes");
-                const list = Array.isArray(res.data) ? res.data : [];
-                setResumes(list);
-                if (list.length >= 2) {
-                    setTargetId(list[0]._id);
-                    setBaseId(list[1]._id);
-                }
-            } catch {
-                setLoadError("Failed to load your resume history. Please refresh and try again.");
-            } finally {
-                setLoading(false);
-            }
-        };
-
-        fetchResumes();
-    }, []);
-
-    useEffect(() => {
-        if (!selectedResume) return undefined;
-        const onKeyDown = (e) => {
-            if (e.key === "Escape") {
-                setSelectedResume(null);
-            }
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [selectedResume]);
-
-    const handleCompare = async (e) => {
-        e.preventDefault();
-        if (!baseId || !targetId) {
-            setCompareError("Select both a baseline and a target analysis to compare.");
-            return;
+  useEffect(() => {
+    let mounted = true;
+    const fetchHistory = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const res = await API.get("/resumes");
+        if (!mounted) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        setResumes(list);
+        if (list.length >= 2) {
+          setBaseId(list[1]._id);
+          setTargetId(list[0]._id);
         }
-        if (baseId === targetId) {
-            setCompareError("Please choose two distinct analyses to compare.");
-            return;
-        }
-
-        setComparing(true);
-        setCompareError("");
-        setComparison(null);
-
-        try {
-            const res = await API.get(
-                `/resumes/compare?baseId=${encodeURIComponent(baseId)}&targetId=${encodeURIComponent(targetId)}`
-            );
-            setComparison(res.data);
-        } catch (err) {
-            setCompareError(
-                err?.response?.data?.message || "Could not compare the selected analyses."
-            );
-        } finally {
-            setComparing(false);
-        }
+      } catch (err) {
+        if (!mounted) return;
+        setError(err?.response?.data?.message || "Failed to load resume history.");
+      } finally {
+        if (mounted) setLoading(false);
+      }
     };
 
-    return (
-        <div className="space-y-8 max-w-6xl mx-auto">
-            <header className="space-y-2">
-                <p className="text-xs font-medium text-sky-400">
-                    Immutable Analysis Archive
-                </p>
-                <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-slate-50">
-                    Resume History & Comparison
-                </h1>
-                <p className="text-slate-400 text-sm md:text-base max-w-3xl">
-                    Review historical ATS breakdowns, export PDF reports, or compare two iterations side by side
-                    without altering preserved scores.
-                </p>
-            </header>
+    fetchHistory();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
-            {loading && (
-                <div
-                    role="status"
-                    className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-10 text-center"
-                >
-                    <p className="text-slate-300 text-sm animate-pulse">Loading resume history…</p>
-                </div>
-            )}
+  useEffect(() => {
+    if (!inspectedResume) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setInspectedResume(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectedResume]);
 
-            {!loading && loadError && (
-                <div
-                    role="alert"
-                    className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
-                >
-                    {loadError}
-                </div>
-            )}
+  const handleCompare = async (e) => {
+    e.preventDefault();
+    if (!baseId || !targetId || baseId === targetId) {
+      setCompareError("Select two distinct resume snapshots to compare.");
+      return;
+    }
 
-            {!loading && !loadError && resumes.length === 0 && (
-                <div className="bg-[#111827]/90 border border-dashed border-slate-400/20 rounded-2xl p-12 text-center space-y-2">
-                    <h2 className="text-xl font-semibold text-slate-100">
-                        No Resume History
-                    </h2>
-                    <p className="text-slate-400 text-sm">
-                        Analyze your first resume to start tracking ATS performance and skill progression.
-                    </p>
-                </div>
-            )}
+    setComparing(true);
+    setCompareError("");
+    setComparison(null);
 
-            {!loading && resumes.length > 0 && (
-                <div className="space-y-6">
-                    {/* COMPARE TWO ANALYSES PANEL */}
-                    {resumes.length >= 2 && (
-                        <section
-                            aria-label="Compare Resume Analyses"
-                            className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-6 space-y-5"
-                        >
-                            <div className="flex items-center gap-2">
-                                <GitCompare className="w-5 h-5 text-sky-400" aria-hidden="true" />
-                                <div>
-                                    <h2 className="text-lg font-semibold text-slate-100">
-                                        Compare Two Analyses
-                                    </h2>
-                                    <p className="text-xs text-slate-400">
-                                        Inspect newly acquired skills, resolved gaps, and score changes across versions.
-                                    </p>
-                                </div>
-                            </div>
+    try {
+      const res = await API.get("/resumes/compare", {
+        params: { baseId, targetId },
+      });
+      setComparison(res.data);
+    } catch (err) {
+      setCompareError(
+        err?.response?.data?.message || "Could not compare selected evaluations."
+      );
+    } finally {
+      setComparing(false);
+    }
+  };
 
-                            <form onSubmit={handleCompare} className="grid md:grid-cols-3 gap-4 items-end">
-                                <div className="space-y-1">
-                                    <label htmlFor={baseSelectId} className="text-xs text-slate-400">
-                                        Baseline Analysis (Older)
-                                    </label>
-                                    <select
-                                        id={baseSelectId}
-                                        value={baseId}
-                                        onChange={(e) => setBaseId(e.target.value)}
-                                        className="w-full px-3 py-2.5 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                    >
-                                        {resumes.map((r) => (
-                                            <option key={r._id} value={r._id}>
-                                                {formatOptionLabel(r)}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
+  return (
+    <div className="space-y-8">
+      <HeroBlurMount blur={10}>
+        <header className="space-y-2">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#B54708]">
+            Evaluation Archive
+          </p>
+          <h1 className="font-editorial text-4xl sm:text-5xl font-normal tracking-tight text-[#1D1D1F]">
+            Resume History & Comparisons
+          </h1>
+          <p className="text-sm text-[#5C5C62] max-w-2xl">
+            Review past scores, compare resume versions side by side, and download shareable PDF reports.
+          </p>
+        </header>
+      </HeroBlurMount>
 
-                                <div className="space-y-1">
-                                    <label htmlFor={targetSelectId} className="text-xs text-slate-400">
-                                        Target Analysis (Newer)
-                                    </label>
-                                    <select
-                                        id={targetSelectId}
-                                        value={targetId}
-                                        onChange={(e) => setTargetId(e.target.value)}
-                                        className="w-full px-3 py-2.5 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                    >
-                                        {resumes.map((r) => (
-                                            <option key={r._id} value={r._id}>
-                                                {formatOptionLabel(r)}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-
-                                <button
-                                    type="submit"
-                                    disabled={comparing}
-                                    className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-medium text-white transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                >
-                                    <ArrowLeftRight className="w-4 h-4" aria-hidden="true" />
-                                    <span>{comparing ? "Comparing…" : "Compare Versions"}</span>
-                                </button>
-                            </form>
-
-                            {compareError && (
-                                <p role="alert" className="text-xs text-rose-300">
-                                    {compareError}
-                                </p>
-                            )}
-
-                            {comparison && (
-                                <div className="rounded-xl bg-[#090D16] border border-slate-400/15 p-5 space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-                                        <div className="space-y-1 text-xs text-slate-400">
-                                            <p>
-                                                <span className="text-slate-200 font-medium">Base:</span>{" "}
-                                                {comparison.base?.fileName} ({comparison.base?.role})
-                                            </p>
-                                            <p>
-                                                <span className="text-slate-200 font-medium">Target:</span>{" "}
-                                                {comparison.target?.fileName} ({comparison.target?.role})
-                                            </p>
-                                        </div>
-
-                                        <div className="flex items-center gap-6 tabular-nums">
-                                            <div className="text-right">
-                                                <p className="text-xs text-slate-400">ATS Score Change</p>
-                                                <p
-                                                    className={`text-lg font-bold ${
-                                                        typeof comparison.scoreDelta === "number"
-                                                            ? comparison.scoreDelta > 0
-                                                                ? "text-emerald-400"
-                                                                : comparison.scoreDelta < 0
-                                                                    ? "text-rose-400"
-                                                                    : "text-slate-200"
-                                                            : "text-amber-300"
-                                                    }`}
-                                                >
-                                                    {formatDelta(comparison.scoreDelta)}
-                                                </p>
-                                            </div>
-
-                                            <div className="text-right">
-                                                <p className="text-xs text-slate-400">Structure Change</p>
-                                                <p className="text-lg font-bold text-sky-400">
-                                                    {formatDelta(comparison.structureDelta)}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {comparison.sameTargetRole === false && (
-                                        <p className="text-xs text-amber-300">
-                                            Note: These analyses targeted different job roles, so score delta reflects distinct role requirements.
-                                        </p>
-                                    )}
-
-                                    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-                                        <DiffList
-                                            title="Newly Acquired Skills"
-                                            items={comparison.newlyAcquiredSkills}
-                                            tone="emerald"
-                                        />
-                                        <DiffList
-                                            title="Resolved Skill Gaps"
-                                            items={comparison.resolvedMissingSkills}
-                                            tone="sky"
-                                        />
-                                        <DiffList
-                                            title="Remaining Gaps"
-                                            items={comparison.remainingMissingSkills}
-                                            tone="rose"
-                                        />
-                                        <DiffList
-                                            title="Skills Removed / Absent"
-                                            items={comparison.removedSkills}
-                                            tone="slate"
-                                        />
-                                    </div>
-
-                                    {comparison.historicalPreservationNotice && (
-                                        <p className="text-[11px] text-slate-500">
-                                            {comparison.historicalPreservationNotice}
-                                        </p>
-                                    )}
-                                </div>
-                            )}
-                        </section>
-                    )}
-
-                    <ResumeHistoryTable resumes={resumes} onInspect={setSelectedResume} />
-                    <ScoreTrendChart resumes={resumes} />
-                </div>
-            )}
-
-            {/* BREAKDOWN MODAL */}
-            {selectedResume && (
-                <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Analysis Breakdown"
-                    className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm overflow-y-auto p-4 sm:p-8 flex items-start justify-center"
-                >
-                    <div className="w-full max-w-4xl space-y-4 my-auto">
-                        <div className="flex justify-end">
-                            <button
-                                type="button"
-                                onClick={() => setSelectedResume(null)}
-                                aria-label="Close breakdown modal"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 border border-slate-600/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                            >
-                                <X className="w-4 h-4" aria-hidden="true" />
-                                Close
-                            </button>
-                        </div>
-                        <ScoreBreakdownCard result={selectedResume} />
-                    </div>
-                </div>
-            )}
+      {error && (
+        <div role="alert" className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-4 text-sm text-[#B91C1C] flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </div>
-    );
-}
+      )}
 
-function formatOptionLabel(r) {
-    const score =
-        r.evaluationStatus === "NEEDS_REVIEW" || r.matchScore === null || r.matchScore === undefined
-            ? "Needs review"
-            : `${r.matchScore}%`;
-    return `${r.fileName || "Resume"} · ${r.role || "Role"} (${score})`;
-}
+      {loading ? (
+        <div className="space-y-6">
+          <div className="h-64 rounded-[28px] bg-white border border-black/[0.06] animate-pulse" />
+          <div className="h-48 rounded-[28px] bg-white border border-black/[0.06] animate-pulse" />
+        </div>
+      ) : (
+        <>
+          <BlurReveal delay={0.04} blur={10}>
+            <ScoreTrendChart resumes={resumes} />
+          </BlurReveal>
 
-function formatDelta(delta) {
-    if (typeof delta !== "number" || Number.isNaN(delta)) return "N/A";
-    if (delta > 0) return `+${delta} pts`;
-    if (delta < 0) return `${delta} pts`;
-    return "0 pts";
-}
+          {/* Side-by-side Snapshot Comparison */}
+          {resumes.length >= 2 && (
+            <BlurReveal delay={0.08} blur={10}>
+            <section
+              aria-label="Compare resume evaluations"
+              className="rounded-[28px] bg-white border border-black/[0.06] bento-shadow p-6 sm:p-8 space-y-6"
+            >
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708] mb-1">
+                  Snapshot Diff
+                </p>
+                <h2 className="text-xl font-bold tracking-tight text-[#1D1D1F]">
+                  Compare two evaluations
+                </h2>
+              </div>
 
-function DiffList({ title, items, tone }) {
-    const list = Array.isArray(items) ? items : [];
-    const tones = {
-        emerald: "text-emerald-300",
-        sky: "text-sky-300",
-        rose: "text-rose-300",
-        slate: "text-slate-300"
-    };
-
-    return (
-        <div className="rounded-lg bg-[#111827] border border-slate-400/15 p-3 space-y-1.5">
-            <h3 className="font-semibold text-slate-200">{title}</h3>
-            {list.length === 0 ? (
-                <p className="text-slate-500">None</p>
-            ) : (
-                <ul className={`space-y-0.5 ${tones[tone] || tones.slate}`}>
-                    {list.map((skill, idx) => (
-                        <li key={`${skill}-${idx}`}>• {skill}</li>
+              <form onSubmit={handleCompare} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                <div className="md:col-span-5 space-y-1.5">
+                  <label htmlFor={baseSelectId} className="block text-xs font-semibold text-[#1D1D1F]">
+                    Baseline Evaluation
+                  </label>
+                  <select
+                    id={baseSelectId}
+                    value={baseId}
+                    onChange={(e) => setBaseId(e.target.value)}
+                    className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3.5 py-2.5 text-xs sm:text-sm text-[#1D1D1F] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                  >
+                    {resumes.map((r) => (
+                      <option key={r._id} value={r._id}>
+                        {r.role || "Target Role"} — {r.fileName || "Resume.pdf"} (
+                        {typeof r.matchScore === "number" ? `${r.matchScore}%` : "Review"})
+                      </option>
                     ))}
-                </ul>
-            )}
+                  </select>
+                </div>
+
+                <div className="md:col-span-5 space-y-1.5">
+                  <label htmlFor={targetSelectId} className="block text-xs font-semibold text-[#1D1D1F]">
+                    Target Evaluation
+                  </label>
+                  <select
+                    id={targetSelectId}
+                    value={targetId}
+                    onChange={(e) => setTargetId(e.target.value)}
+                    className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3.5 py-2.5 text-xs sm:text-sm text-[#1D1D1F] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                  >
+                    {resumes.map((r) => (
+                      <option key={r._id} value={r._id}>
+                        {r.role || "Target Role"} — {r.fileName || "Resume.pdf"} (
+                        {typeof r.matchScore === "number" ? `${r.matchScore}%` : "Review"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="md:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={comparing || !baseId || !targetId || baseId === targetId}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#131312] hover:bg-[#272724] disabled:opacity-50 text-[#F5F5F0] text-xs font-semibold py-2.5 px-4 transition-colors"
+                  >
+                    {comparing ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        Comparing…
+                      </>
+                    ) : (
+                      <>
+                        <GitCompare className="w-4 h-4 text-[#77D896]" aria-hidden="true" />
+                        Compare
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              {compareError && (
+                <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                  {compareError}
+                </p>
+              )}
+
+              {comparison && (
+                <div className="space-y-5 pt-4 border-t border-black/[0.06]">
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div className="rounded-2xl bg-[#F9F9F7] border border-black/[0.06] p-4">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#5C5C62]">
+                        Baseline
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-[#1D1D1F] truncate">
+                        {comparison.base?.role}
+                      </p>
+                      <p className="text-xs text-[#5C5C62] truncate">{comparison.base?.fileName}</p>
+                      <p className="mt-2 font-mono text-lg font-bold text-[#1D1D1F] tabular-nums">
+                        {comparison.base?.scoreDisplay}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#DCFCE7]/65 border border-[#BBF7D0] text-[#1D1D1F] p-4 flex flex-col justify-between">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#166534]">
+                        Score Delta
+                      </p>
+                      <div className="flex items-center gap-2 my-1">
+                        <span className="font-mono text-2xl font-bold text-[#166534] tabular-nums">
+                          {comparison.scoreDelta === null
+                            ? "N/A"
+                            : comparison.scoreDelta > 0
+                              ? `+${comparison.scoreDelta}%`
+                              : `${comparison.scoreDelta}%`}
+                        </span>
+                        <ArrowRight className="w-4 h-4 text-[#166534]" aria-hidden="true" />
+                      </div>
+                      <p className="text-xs text-[#5C5C62] tabular-nums">
+                        Structure delta: {comparison.structureDelta > 0 ? `+${comparison.structureDelta}` : comparison.structureDelta}%
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#F9F9F7] border border-black/[0.06] p-4">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708]">
+                        Target
+                      </p>
+                      <p className="mt-1 text-sm font-bold text-[#1D1D1F] truncate">
+                        {comparison.target?.role}
+                      </p>
+                      <p className="text-xs text-[#5C5C62] truncate">{comparison.target?.fileName}</p>
+                      <p className="mt-2 font-mono text-lg font-bold text-[#1D1D1F] tabular-nums">
+                        {comparison.target?.scoreDisplay}
+                      </p>
+                    </div>
+                  </div>
+
+                  {comparison.historicalPreservationNotice && (
+                    <div
+                      className={`rounded-xl border px-4 py-3 text-xs flex items-start gap-2 ${
+                        comparison.sameTargetRole
+                          ? "bg-[#DCFCE7]/60 border-[#BBF7D0] text-[#166534]"
+                          : "bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]"
+                      }`}
+                    >
+                      <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{comparison.historicalPreservationNotice}</span>
+                    </div>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <DiffPillGroup
+                      title="Newly Acquired Skills"
+                      items={comparison.newlyAcquiredSkills}
+                      tone="green"
+                      empty="None detected"
+                    />
+                    <DiffPillGroup
+                      title="Resolved Skill Gaps"
+                      items={comparison.resolvedMissingSkills}
+                      tone="green"
+                      empty="None resolved"
+                    />
+                    <DiffPillGroup
+                      title="Remaining Gaps"
+                      items={comparison.remainingMissingSkills}
+                      tone="red"
+                      empty="Zero gaps left"
+                    />
+                    <DiffPillGroup
+                      title="Removed Skills"
+                      items={comparison.removedSkills}
+                      tone="neutral"
+                      empty="None removed"
+                    />
+                  </div>
+                </div>
+              )}
+            </section>
+            </BlurReveal>
+          )}
+
+          <BlurReveal delay={0.12} blur={10}>
+            <ResumeHistoryTable
+              resumes={resumes}
+              onInspect={(r) => setInspectedResume(r)}
+            />
+          </BlurReveal>
+        </>
+      )}
+
+      {/* Breakdown Inspection Modal */}
+      {inspectedResume && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Resume breakdown inspection"
+          onClick={() => setInspectedResume(null)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm overflow-y-auto p-4 sm:p-8 flex items-start justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl relative my-4"
+          >
+            <button
+              type="button"
+              onClick={() => setInspectedResume(null)}
+              aria-label="Close breakdown modal"
+              className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-[#131312] text-[#F5F5F0] hover:bg-[#272724] flex items-center justify-center shadow-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#77D896]"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <ScoreBreakdownCard result={inspectedResume} />
+          </div>
         </div>
-    );
+      )}
+    </div>
+  );
+}
+
+function DiffPillGroup({ title, items = [], tone, empty }) {
+  const toneClasses = {
+    green: "bg-[#DCFCE7] border-[#BBF7D0] text-[#166534]",
+    red: "bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]",
+    neutral: "bg-[#F5F5F2] border-black/10 text-[#1D1D1F]",
+  };
+
+  return (
+    <div className="rounded-2xl bg-[#F9F9F7] border border-black/[0.06] p-4 space-y-2">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-[#5C5C62]">{title}</p>
+      {items.length === 0 ? (
+        <p className="text-xs text-[#75756E]">{empty}</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {items.map((skill, idx) => (
+            <span
+              key={`${skill}-${idx}`}
+              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${toneClasses[tone]}`}
+            >
+              {skill}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

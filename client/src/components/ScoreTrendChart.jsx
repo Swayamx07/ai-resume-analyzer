@@ -1,155 +1,157 @@
 import {
-    Area,
-    AreaChart,
-    CartesianGrid,
-    ResponsiveContainer,
-    Tooltip,
-    XAxis,
-    YAxis
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
 
 const shortDateFormatter = new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short"
+  day: "numeric",
+  month: "short",
 });
 
 const fullDateFormatter = new Intl.DateTimeFormat("en-US", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
 });
 
-function ScoreTrendChart({ resumes }) {
-    const chartData = [...resumes]
-        .reverse()
-        .filter(
-            (r) =>
-                r.matchScore !== null &&
-                r.matchScore !== undefined &&
-                r.evaluationStatus !== "NEEDS_REVIEW" &&
-                r.canReliablyEvaluate !== false
-        )
-        .map((r, index) => {
-            const parsedDate = new Date(r.createdAt);
-            const validDate = !Number.isNaN(parsedDate.getTime());
-            return {
-                id: index + 1,
-                score: Number(r.matchScore),
-                role: r.role || "Unknown Role",
-                evaluationStatus: r.evaluationStatus,
-                date: validDate ? shortDateFormatter.format(parsedDate) : `#${index + 1}`,
-                fullDate: validDate ? fullDateFormatter.format(parsedDate) : "Unknown date"
-            };
-        });
+function ChartTooltip({ active, payload }) {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0].payload;
 
-    return (
-        <section
-            aria-label="Match Score Trend"
-            className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-6 space-y-5"
-        >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                    <h2 className="text-xl font-semibold text-slate-100">
-                        Match Score Trend
-                    </h2>
-                    <p className="text-sm text-slate-400 mt-1">
-                        Chronological trend across numerically evaluable resume runs (review-only roles excluded).
-                    </p>
-                </div>
-
-                <div className="sm:text-right">
-                    <p className="text-xs text-slate-400">Latest Evaluable Score</p>
-                    <p className="text-2xl font-bold text-sky-400 tabular-nums">
-                        {chartData.length > 0 ? `${chartData[chartData.length - 1].score}%` : "N/A"}
-                    </p>
-                </div>
-            </div>
-
-            {chartData.length === 0 ? (
-                <p className="text-sm text-slate-400 py-8 text-center">
-                    No numerically evaluable analyses recorded yet.
-                </p>
-            ) : (
-                <div className="h-72 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart
-                            data={chartData}
-                            margin={{ top: 10, right: 16, left: -12, bottom: 4 }}
-                        >
-                            <defs>
-                                <linearGradient id="scoreGradient" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="0%" stopColor="#3b82f6" stopOpacity={0.35} />
-                                    <stop offset="100%" stopColor="#3b82f6" stopOpacity={0} />
-                                </linearGradient>
-                            </defs>
-
-                            <CartesianGrid stroke="rgba(148,163,184,0.12)" vertical={false} />
-
-                            <XAxis
-                                dataKey="date"
-                                stroke="#94a3b8"
-                                tick={{ fontSize: 12 }}
-                                axisLine={false}
-                                tickLine={false}
-                                minTickGap={24}
-                            />
-
-                            <YAxis
-                                stroke="#94a3b8"
-                                tick={{ fontSize: 12 }}
-                                axisLine={false}
-                                tickLine={false}
-                                domain={[0, 100]}
-                            />
-
-                            <Tooltip
-                                cursor={{
-                                    stroke: "#3b82f6",
-                                    strokeWidth: 1,
-                                    strokeDasharray: "4 4"
-                                }}
-                                content={({ active, payload }) => {
-                                    if (!active || !payload || !payload.length) return null;
-                                    const data = payload[0].payload;
-                                    return (
-                                        <div className="bg-[#090D16] border border-slate-600/40 rounded-xl p-3.5 shadow-xl min-w-[210px] space-y-1.5">
-                                            <p className="text-xs text-slate-400">{data.fullDate}</p>
-                                            <p className="text-sm font-medium text-slate-100">{data.role}</p>
-                                            <p className="text-lg font-semibold text-sky-400 tabular-nums">
-                                                Score: {data.score}%
-                                            </p>
-                                        </div>
-                                    );
-                                }}
-                            />
-
-                            <Area
-                                type="monotone"
-                                dataKey="score"
-                                stroke="#3b82f6"
-                                strokeWidth={2.5}
-                                fill="url(#scoreGradient)"
-                                dot={{
-                                    r: 3.5,
-                                    fill: "#3b82f6",
-                                    strokeWidth: 2,
-                                    stroke: "#93c5fd"
-                                }}
-                                activeDot={{
-                                    r: 6,
-                                    fill: "#60a5fa",
-                                    stroke: "#dbeafe",
-                                    strokeWidth: 2
-                                }}
-                            />
-                        </AreaChart>
-                    </ResponsiveContainer>
-                </div>
-            )}
-        </section>
-    );
+  return (
+    <div className="rounded-xl bg-[#131312] text-[#F5F5F0] px-3.5 py-2.5 shadow-xl border border-white/10 text-xs min-w-[200px]">
+      <p className="text-[#A3A39E]">{point.fullDate}</p>
+      <p className="font-semibold text-[#F5F5F0] mt-0.5">{point.role || "Unknown Role"}</p>
+      <p className="mt-1.5 font-mono font-bold text-[#77D896] tabular-nums">
+        Score: {point.score}%
+      </p>
+    </div>
+  );
 }
 
-export default ScoreTrendChart;
+export default function ScoreTrendChart({ resumes = [] }) {
+  const chartData = [...resumes]
+    .reverse()
+    .filter(
+      (r) =>
+        r.matchScore !== null &&
+        r.matchScore !== undefined &&
+        r.evaluationStatus !== "NEEDS_REVIEW" &&
+        r.canReliablyEvaluate !== false
+    )
+    .map((r, index) => {
+      const parsedDate = new Date(r.createdAt);
+      const validDate = !Number.isNaN(parsedDate.getTime());
+      return {
+        id: index + 1,
+        score: Number(r.matchScore),
+        role: r.role || "Unknown Role",
+        evaluationStatus: r.evaluationStatus,
+        date: validDate ? shortDateFormatter.format(parsedDate) : `#${index + 1}`,
+        fullDate: validDate ? fullDateFormatter.format(parsedDate) : "Unknown date",
+      };
+    });
+
+  return (
+    <section
+      aria-label="Match Score Trend"
+      className="rounded-[28px] bg-white border border-black/[0.06] bento-shadow p-6 sm:p-8 space-y-5"
+    >
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708] mb-1">
+            Score Trajectory
+          </p>
+          <h2 className="text-xl font-bold tracking-tight text-[#1D1D1F]">
+            Match Score Trend
+          </h2>
+          <p className="text-xs text-[#5C5C62] mt-1">
+            Track how your resume match score progresses across each new evaluation.
+          </p>
+        </div>
+
+        <div className="sm:text-right">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[#5C5C62]">
+            Latest Evaluable Score
+          </p>
+          <p className="text-2xl font-bold text-[#15803D] tabular-nums">
+            {chartData.length > 0 ? `${chartData[chartData.length - 1].score}%` : "N/A"}
+          </p>
+        </div>
+      </div>
+
+      {chartData.length === 0 ? (
+        <p className="text-sm text-[#5C5C62] py-10 text-center">
+          No numerically evaluable analyses recorded yet.
+        </p>
+      ) : (
+        <div className="h-64 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={chartData} margin={{ top: 10, right: 16, left: -16, bottom: 4 }}>
+              <defs>
+                <linearGradient id="studioMintGradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#15803D" stopOpacity={0.28} />
+                  <stop offset="95%" stopColor="#77D896" stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(29,29,31,0.08)" vertical={false} />
+
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "#5C5C62", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                minTickGap={24}
+              />
+
+              <YAxis
+                domain={[0, 100]}
+                tick={{ fill: "#5C5C62", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+
+              <Tooltip
+                cursor={{
+                  stroke: "#15803D",
+                  strokeWidth: 1,
+                  strokeDasharray: "4 4",
+                }}
+                content={<ChartTooltip />}
+              />
+
+              <Area
+                type="monotone"
+                dataKey="score"
+                stroke="#15803D"
+                strokeWidth={2.5}
+                fillOpacity={1}
+                fill="url(#studioMintGradient)"
+                dot={{
+                  r: 3.5,
+                  fill: "#15803D",
+                  strokeWidth: 2,
+                  stroke: "#DCFCE7",
+                }}
+                activeDot={{
+                  r: 6,
+                  fill: "#131312",
+                  stroke: "#77D896",
+                  strokeWidth: 2,
+                }}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </section>
+  );
+}

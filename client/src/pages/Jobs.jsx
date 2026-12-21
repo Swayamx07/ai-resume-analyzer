@@ -1,561 +1,603 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { BookmarkCheck, Briefcase, ExternalLink, Filter, Globe, Trash2 } from "lucide-react";
 import API from "../api";
 import JobCard from "../components/JobCard";
+import { BlurReveal, HeroBlurMount } from "../components/MotionReveal";
+import {
+  AlertCircle,
+  Bookmark,
+  Briefcase,
+  CheckCircle2,
+  ExternalLink,
+  Filter,
+  Globe,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 
-const TAB_RECOMMENDED = "recommended";
-const TAB_LIVE = "live";
-const TAB_SAVED = "saved";
+const TABS = [
+  { id: "recommended", label: "Recommended Roles", icon: Sparkles },
+  { id: "live", label: "Live Job Listings", icon: Globe },
+  { id: "saved", label: "Saved Jobs", icon: Bookmark },
+];
 
 export default function Jobs() {
-    const roleFilterId = useId();
-    const skillFilterId = useId();
-    const minScoreFilterId = useId();
-    const statusFilterId = useId();
-    const experienceFilterId = useId();
-    const locationFilterId = useId();
+  const roleFilterId = useId();
+  const skillFilterId = useId();
+  const minScoreFilterId = useId();
+  const statusFilterId = useId();
+  const expFilterId = useId();
+  const locFilterId = useId();
 
-    const [activeTab, setActiveTab] = useState(TAB_RECOMMENDED);
+  const [activeTab, setActiveTab] = useState("recommended");
 
-    // Role Recommendations state
-    const [recommendations, setRecommendations] = useState([]);
-    const [recLoading, setRecLoading] = useState(true);
-    const [recError, setRecError] = useState("");
-    const [filters, setFilters] = useState({
-        role: "",
-        skill: "",
-        minScore: "",
-        evaluationStatus: "",
-        experience: "",
-        location: ""
-    });
+  const [recommended, setRecommended] = useState([]);
+  const [recLoading, setRecLoading] = useState(true);
+  const [recError, setRecError] = useState("");
 
-    // Live Adzuna Search state
-    const [liveJobs, setLiveJobs] = useState([]);
-    const [liveLoading, setLiveLoading] = useState(false);
-    const [liveError, setLiveError] = useState("");
-    const [liveFetched, setLiveFetched] = useState(false);
+  const [filters, setFilters] = useState({
+    role: "",
+    skill: "",
+    minScore: "",
+    evaluationStatus: "",
+    experience: "",
+    location: "",
+  });
 
-    // Saved Jobs state
-    const [savedJobs, setSavedJobs] = useState([]);
-    const [savedLoading, setSavedLoading] = useState(true);
-    const [savedError, setSavedError] = useState("");
-    const [deletingId, setDeletingId] = useState(null);
+  const [liveJobs, setLiveJobs] = useState([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveError, setLiveError] = useState("");
 
-    const fetchRecommendations = useCallback(async (activeFilters) => {
-        setRecLoading(true);
-        setRecError("");
-        try {
-            const params = new URLSearchParams({ limit: "24" });
-            if (activeFilters.role.trim()) params.set("role", activeFilters.role.trim());
-            if (activeFilters.skill.trim()) params.set("skill", activeFilters.skill.trim());
-            if (activeFilters.minScore.trim()) params.set("minScore", activeFilters.minScore.trim());
-            if (activeFilters.evaluationStatus) params.set("evaluationStatus", activeFilters.evaluationStatus);
-            if (activeFilters.experience.trim()) params.set("experience", activeFilters.experience.trim());
-            if (activeFilters.location.trim()) params.set("location", activeFilters.location.trim());
+  const [savedJobs, setSavedJobs] = useState([]);
+  const [savedLoading, setSavedLoading] = useState(true);
+  const [savedError, setSavedError] = useState("");
+  const [removingId, setRemovingId] = useState(null);
 
-            const res = await API.get(`/jobs/recommend?${params.toString()}`);
-            setRecommendations(Array.isArray(res.data) ? res.data : []);
-        } catch (err) {
-            setRecError(
-                err?.response?.data?.message ||
-                    "Failed to load tailored role recommendations."
+  const fetchRecommended = useCallback(async (activeFilters) => {
+    setRecLoading(true);
+    setRecError("");
+    try {
+      const params = { limit: 24 };
+      if (activeFilters.role.trim()) params.role = activeFilters.role.trim();
+      if (activeFilters.skill.trim()) params.skill = activeFilters.skill.trim();
+      if (activeFilters.minScore !== "") params.minScore = activeFilters.minScore;
+      if (activeFilters.evaluationStatus) {
+        params.evaluationStatus = activeFilters.evaluationStatus;
+      }
+      if (activeFilters.experience.trim()) {
+        params.experience = activeFilters.experience.trim();
+      }
+      if (activeFilters.location.trim()) {
+        params.location = activeFilters.location.trim();
+      }
+
+      const res = await API.get("/jobs/recommend", { params });
+      setRecommended(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setRecError(err?.response?.data?.message || "Failed to load recommended roles.");
+    } finally {
+      setRecLoading(false);
+    }
+  }, []);
+
+  const fetchSavedJobs = useCallback(async () => {
+    setSavedLoading(true);
+    setSavedError("");
+    try {
+      const res = await API.get("/saved-jobs");
+      setSavedJobs(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setSavedError(err?.response?.data?.message || "Failed to fetch saved jobs.");
+    } finally {
+      setSavedLoading(false);
+    }
+  }, []);
+
+  const fetchLiveJobs = useCallback(async () => {
+    setLiveLoading(true);
+    setLiveError("");
+    try {
+      const res = await API.get("/jobs/real");
+      setLiveJobs(Array.isArray(res.data?.jobs) ? res.data.jobs : []);
+    } catch (err) {
+      setLiveError(
+        err?.response?.data?.message || "Could not load external job listings."
+      );
+      setLiveJobs([]);
+    } finally {
+      setLiveLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadInitial = async () => {
+      try {
+        const [recRes, savedRes] = await Promise.allSettled([
+          API.get("/jobs/recommend", { params: { limit: 24 } }),
+          API.get("/saved-jobs"),
+        ]);
+
+        if (!mounted) return;
+        if (recRes.status === "fulfilled") {
+          setRecommended(Array.isArray(recRes.value.data) ? recRes.value.data : []);
+        } else {
+          setRecError(
+            recRes.reason?.response?.data?.message || "Failed to load recommended roles."
+          );
+        }
+
+        if (savedRes.status === "fulfilled") {
+          setSavedJobs(Array.isArray(savedRes.value.data) ? savedRes.value.data : []);
+        } else {
+          setSavedError(
+            savedRes.reason?.response?.data?.message || "Failed to fetch saved jobs."
+          );
+        }
+      } finally {
+        if (mounted) {
+          setRecLoading(false);
+          setSavedLoading(false);
+        }
+      }
+    };
+
+    loadInitial();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const handleTabChange = (tabId) => {
+    setActiveTab(tabId);
+    if (tabId === "live" && liveJobs.length === 0 && !liveError) {
+      fetchLiveJobs();
+    }
+  };
+
+  const handleFilterSubmit = (e) => {
+    e.preventDefault();
+    fetchRecommended(filters);
+  };
+
+  const handleFilterReset = () => {
+    const clean = {
+      role: "",
+      skill: "",
+      minScore: "",
+      evaluationStatus: "",
+      experience: "",
+      location: "",
+    };
+    setFilters(clean);
+    fetchRecommended(clean);
+  };
+
+  const handleDeleteSaved = async (id) => {
+    if (!id) return;
+    setRemovingId(id);
+    setSavedError("");
+    try {
+      await API.delete(`/saved-jobs/${id}`);
+      setSavedJobs((prev) => prev.filter((item) => item._id !== id));
+    } catch (err) {
+      setSavedError(err?.response?.data?.message || "Could not remove saved job.");
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Page Header */}
+      <HeroBlurMount blur={10}>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-widest text-[#B54708] mb-1.5">
+            Career Discovery
+          </p>
+          <h1 className="font-editorial text-4xl sm:text-5xl font-normal tracking-tight text-[#1D1D1F]">
+            Job Matches & Live Feeds
+          </h1>
+          <p className="mt-1.5 text-sm text-[#5C5C62] max-w-2xl">
+            Explore roles ranked by your resume strengths, browse active job openings, and manage your saved shortlist.
+          </p>
+        </div>
+
+        {/* Accessible Tabs */}
+        <div
+          role="tablist"
+          aria-label="Job views"
+          className="inline-flex flex-wrap rounded-2xl bg-white border border-black/[0.06] bento-shadow p-1.5 gap-1 self-start sm:self-auto"
+        >
+          {TABS.map((tab) => {
+            const TabIcon = tab.icon;
+            const isSelected = activeTab === tab.id;
+            const count =
+              tab.id === "recommended"
+                ? recommended.length
+                : tab.id === "live"
+                  ? liveJobs.length
+                  : savedJobs.length;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => handleTabChange(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312] ${
+                  isSelected
+                    ? "bg-[#131312] text-[#F5F5F0]"
+                    : "text-[#5C5C62] hover:text-[#1D1D1F] hover:bg-black/[0.04]"
+                }`}
+              >
+                <TabIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono tabular-nums ${
+                    isSelected ? "bg-white/15 text-[#77D896]" : "bg-[#F5F5F2] text-[#5C5C62]"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
             );
-        } finally {
-            setRecLoading(false);
-        }
-    }, []);
+          })}
+        </div>
+      </div>
+      </HeroBlurMount>
 
-    const fetchLiveJobs = useCallback(async () => {
-        setLiveLoading(true);
-        setLiveError("");
-        try {
-            const res = await API.get("/jobs/real");
-            setLiveJobs(Array.isArray(res.data?.jobs) ? res.data.jobs : []);
-            setLiveFetched(true);
-        } catch (err) {
-            setLiveError(
-                err?.response?.data?.message ||
-                    "Live external job feed is unavailable right now."
-            );
-        } finally {
-            setLiveLoading(false);
-        }
-    }, []);
-
-    const fetchSavedJobs = useCallback(async () => {
-        setSavedLoading(true);
-        setSavedError("");
-        try {
-            const res = await API.get("/saved-jobs");
-            setSavedJobs(Array.isArray(res.data) ? res.data : []);
-        } catch {
-            setSavedError("Could not load your saved jobs.");
-        } finally {
-            setSavedLoading(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        let active = true;
-
-        const initLoad = async () => {
-            const [recResult, savedResult] = await Promise.allSettled([
-                API.get("/jobs/recommend?limit=24"),
-                API.get("/saved-jobs")
-            ]);
-
-            if (!active) return;
-
-            if (recResult.status === "fulfilled") {
-                setRecommendations(Array.isArray(recResult.value.data) ? recResult.value.data : []);
-            } else {
-                setRecError(
-                    recResult.reason?.response?.data?.message ||
-                        "Failed to load tailored role recommendations."
-                );
-            }
-            setRecLoading(false);
-
-            if (savedResult.status === "fulfilled") {
-                setSavedJobs(Array.isArray(savedResult.value.data) ? savedResult.value.data : []);
-            } else {
-                setSavedError("Could not load your saved jobs.");
-            }
-            setSavedLoading(false);
-        };
-
-        initLoad();
-        return () => {
-            active = false;
-        };
-    }, []);
-
-    const handleTabChange = (tab) => {
-        setActiveTab(tab);
-        if (tab === TAB_LIVE && !liveFetched && !liveLoading) {
-            fetchLiveJobs();
-        }
-        if (tab === TAB_SAVED) {
-            fetchSavedJobs();
-        }
-    };
-
-    const handleFilterSubmit = (e) => {
-        e.preventDefault();
-        fetchRecommendations(filters);
-    };
-
-    const handleResetFilters = () => {
-        const cleared = {
-            role: "",
-            skill: "",
-            minScore: "",
-            evaluationStatus: "",
-            experience: "",
-            location: ""
-        };
-        setFilters(cleared);
-        fetchRecommendations(cleared);
-    };
-
-    const handleRemoveSaved = async (id) => {
-        setDeletingId(id);
-        setSavedError("");
-        try {
-            await API.delete(`/saved-jobs/${id}`);
-            setSavedJobs((prev) => prev.filter((item) => item._id !== id));
-        } catch (err) {
-            setSavedError(err?.response?.data?.message || "Failed to remove saved job.");
-        } finally {
-            setDeletingId(null);
-        }
-    };
-
-    return (
-        <div className="space-y-8 max-w-6xl mx-auto">
-            <header className="space-y-2">
-                <p className="text-xs font-medium text-sky-400">
-                    Explainable Career Matching
-                </p>
-                <h1 className="text-3xl md:text-4xl font-semibold tracking-tight text-slate-50">
-                    Jobs & Recommendations
-                </h1>
-                <p className="text-slate-400 text-sm md:text-base max-w-3xl">
-                    Explore explainable consolidated role matches built from your latest verified resume skills,
-                    query live external job boards, or manage saved opportunities.
-                </p>
-            </header>
-
-            {/* TABS */}
-            <div
-                role="tablist"
-                aria-label="Job discovery views"
-                className="inline-flex flex-wrap rounded-xl bg-[#111827]/90 p-1 border border-slate-400/15 gap-1"
-            >
-                <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === TAB_RECOMMENDED}
-                    onClick={() => handleTabChange(TAB_RECOMMENDED)}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                        activeTab === TAB_RECOMMENDED
-                            ? "bg-blue-600 text-white"
-                            : "text-slate-300 hover:bg-slate-800/70"
-                    }`}
-                >
-                    <Briefcase className="w-4 h-4" aria-hidden="true" />
-                    Recommended Roles
-                </button>
-
-                <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === TAB_LIVE}
-                    onClick={() => handleTabChange(TAB_LIVE)}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                        activeTab === TAB_LIVE
-                            ? "bg-blue-600 text-white"
-                            : "text-slate-300 hover:bg-slate-800/70"
-                    }`}
-                >
-                    <Globe className="w-4 h-4" aria-hidden="true" />
-                    Live Market Search
-                </button>
-
-                <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === TAB_SAVED}
-                    onClick={() => handleTabChange(TAB_SAVED)}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                        activeTab === TAB_SAVED
-                            ? "bg-blue-600 text-white"
-                            : "text-slate-300 hover:bg-slate-800/70"
-                    }`}
-                >
-                    <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
-                    <span>Saved Jobs</span>
-                    <span className="text-xs px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-200 tabular-nums">
-                        {savedJobs.length}
-                    </span>
-                </button>
+      {/* RECOMMENDED TAB */}
+      {activeTab === "recommended" && (
+        <div className="space-y-6">
+          <BlurReveal delay={0.04} blur={10}>
+          <form
+            onSubmit={handleFilterSubmit}
+            className="rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1D1D1F]">
+                <Filter className="w-3.5 h-3.5 text-[#B54708]" aria-hidden="true" />
+                Filter Catalog Matches
+              </div>
+              <button
+                type="button"
+                onClick={handleFilterReset}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#5C5C62] hover:text-[#1D1D1F] transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                Reset
+              </button>
             </div>
 
-            {/* RECOMMENDED ROLES TAB */}
-            {activeTab === TAB_RECOMMENDED && (
-                <div className="space-y-6">
-                    <form
-                        onSubmit={handleFilterSubmit}
-                        className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-5 space-y-4"
-                    >
-                        <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-                            <Filter className="w-4 h-4 text-sky-400" aria-hidden="true" />
-                            Filter Recommendations
-                        </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div>
+                <label htmlFor={roleFilterId} className="block text-[11px] font-semibold text-[#5C5C62] mb-1">
+                  Role title
+                </label>
+                <input
+                  id={roleFilterId}
+                  type="text"
+                  placeholder="e.g. Backend"
+                  value={filters.role}
+                  onChange={(e) => setFilters((p) => ({ ...p, role: e.target.value }))}
+                  className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#75756E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                />
+              </div>
 
-                        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                            <div className="space-y-1">
-                                <label htmlFor={roleFilterId} className="text-xs text-slate-400">
-                                    Job Role Keyword
-                                </label>
-                                <input
-                                    id={roleFilterId}
-                                    type="text"
-                                    value={filters.role}
-                                    onChange={(e) => setFilters((prev) => ({ ...prev, role: e.target.value }))}
-                                    placeholder="e.g. Developer, Analyst"
-                                    className="w-full px-3 py-2 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                />
-                            </div>
+              <div>
+                <label htmlFor={skillFilterId} className="block text-[11px] font-semibold text-[#5C5C62] mb-1">
+                  Matched skill
+                </label>
+                <input
+                  id={skillFilterId}
+                  type="text"
+                  placeholder="e.g. Node.js"
+                  value={filters.skill}
+                  onChange={(e) => setFilters((p) => ({ ...p, skill: e.target.value }))}
+                  className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#75756E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                />
+              </div>
 
-                            <div className="space-y-1">
-                                <label htmlFor={skillFilterId} className="text-xs text-slate-400">
-                                    Required Skill
-                                </label>
-                                <input
-                                    id={skillFilterId}
-                                    type="text"
-                                    value={filters.skill}
-                                    onChange={(e) => setFilters((prev) => ({ ...prev, skill: e.target.value }))}
-                                    placeholder="e.g. React, Python, SQL"
-                                    className="w-full px-3 py-2 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                />
-                            </div>
+              <div>
+                <label htmlFor={minScoreFilterId} className="block text-[11px] font-semibold text-[#5C5C62] mb-1">
+                  Min score %
+                </label>
+                <input
+                  id={minScoreFilterId}
+                  type="number"
+                  min={0}
+                  max={100}
+                  placeholder="e.g. 40"
+                  value={filters.minScore}
+                  onChange={(e) => setFilters((p) => ({ ...p, minScore: e.target.value }))}
+                  className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#75756E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                />
+              </div>
 
-                            <div className="space-y-1">
-                                <label htmlFor={minScoreFilterId} className="text-xs text-slate-400">
-                                    Minimum Match (%)
-                                </label>
-                                <input
-                                    id={minScoreFilterId}
-                                    type="number"
-                                    min="0"
-                                    max="100"
-                                    value={filters.minScore}
-                                    onChange={(e) => setFilters((prev) => ({ ...prev, minScore: e.target.value }))}
-                                    placeholder="e.g. 50"
-                                    className="w-full px-3 py-2 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                />
-                            </div>
+              <div>
+                <label htmlFor={statusFilterId} className="block text-[11px] font-semibold text-[#5C5C62] mb-1">
+                  Verification
+                </label>
+                <select
+                  id={statusFilterId}
+                  value={filters.evaluationStatus}
+                  onChange={(e) => setFilters((p) => ({ ...p, evaluationStatus: e.target.value }))}
+                  className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3 py-2 text-xs text-[#1D1D1F] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                >
+                  <option value="">All verifiable</option>
+                  <option value="COMPLETE_EVALUATION">Complete Evaluation</option>
+                  <option value="PARTIAL_EVALUATION">Partial Evaluation</option>
+                </select>
+              </div>
 
-                            <div className="space-y-1">
-                                <label htmlFor={statusFilterId} className="text-xs text-slate-400">
-                                    Evaluation Status
-                                </label>
-                                <select
-                                    id={statusFilterId}
-                                    value={filters.evaluationStatus}
-                                    onChange={(e) =>
-                                        setFilters((prev) => ({ ...prev, evaluationStatus: e.target.value }))
-                                    }
-                                    className="w-full px-3 py-2 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                >
-                                    <option value="">All Evaluable Roles</option>
-                                    <option value="COMPLETE_EVALUATION">Complete Evaluation Only</option>
-                                    <option value="PARTIAL_EVALUATION">Partial Evaluation Only</option>
-                                </select>
-                            </div>
+              <div>
+                <label htmlFor={expFilterId} className="block text-[11px] font-semibold text-[#5C5C62] mb-1">
+                  Level
+                </label>
+                <input
+                  id={expFilterId}
+                  type="text"
+                  placeholder="e.g. Junior"
+                  value={filters.experience}
+                  onChange={(e) => setFilters((p) => ({ ...p, experience: e.target.value }))}
+                  className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#75756E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                />
+              </div>
 
-                            <div className="space-y-1">
-                                <label htmlFor={experienceFilterId} className="text-xs text-slate-400">
-                                    Seniority / Experience
-                                </label>
-                                <input
-                                    id={experienceFilterId}
-                                    type="text"
-                                    value={filters.experience}
-                                    onChange={(e) =>
-                                        setFilters((prev) => ({ ...prev, experience: e.target.value }))
-                                    }
-                                    placeholder="e.g. Junior, Senior"
-                                    className="w-full px-3 py-2 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                />
-                            </div>
-
-                            <div className="space-y-1">
-                                <label htmlFor={locationFilterId} className="text-xs text-slate-400">
-                                    Location
-                                </label>
-                                <input
-                                    id={locationFilterId}
-                                    type="text"
-                                    value={filters.location}
-                                    onChange={(e) => setFilters((prev) => ({ ...prev, location: e.target.value }))}
-                                    placeholder="e.g. Remote, Bangalore"
-                                    className="w-full px-3 py-2 rounded-xl bg-[#090D16] border border-slate-400/20 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-3">
-                            <button
-                                type="submit"
-                                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-medium text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                            >
-                                Apply Filters
-                            </button>
-                            <button
-                                type="button"
-                                onClick={handleResetFilters}
-                                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium text-slate-200 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                            >
-                                Reset
-                            </button>
-                        </div>
-                    </form>
-
-                    {recLoading ? (
-                        <p className="text-sm text-slate-400 animate-pulse">
-                            Computing explainable skill matches…
-                        </p>
-                    ) : recError ? (
-                        <div
-                            role="alert"
-                            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
-                        >
-                            {recError}
-                        </div>
-                    ) : recommendations.length === 0 ? (
-                        <div className="bg-[#111827]/90 border border-dashed border-slate-400/20 rounded-2xl p-8 text-center space-y-2">
-                            <p className="text-base font-semibold text-slate-200">
-                                No matching recommendations found
-                            </p>
-                            <p className="text-sm text-slate-400">
-                                Analyze a resume first or relax your filter thresholds.
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="grid md:grid-cols-2 gap-5">
-                            {recommendations.map((rec, idx) => (
-                                <article
-                                    key={rec.roleId || rec.roleKey || idx}
-                                    className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-5 space-y-3 flex flex-col justify-between"
-                                >
-                                    <div className="space-y-2">
-                                        <div className="flex items-start justify-between gap-3">
-                                            <div className="min-w-0">
-                                                <h2 className="text-base font-semibold text-slate-100 break-words">
-                                                    {rec.role || rec.title}
-                                                </h2>
-                                                {rec.level && (
-                                                    <p className="text-xs text-slate-400">{rec.level}</p>
-                                                )}
-                                            </div>
-                                            <span className="shrink-0 text-xl font-bold text-sky-400 tabular-nums">
-                                                {typeof rec.matchPercentage === "number"
-                                                    ? `${rec.matchPercentage}%`
-                                                    : "Review"}
-                                            </span>
-                                        </div>
-
-                                        {rec.evaluationStatus === "PARTIAL_EVALUATION" && (
-                                            <span className="inline-block text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                                                Verified skills only (partial)
-                                            </span>
-                                        )}
-
-                                        {rec.matchReason && (
-                                            <p className="text-xs text-slate-300">{rec.matchReason}</p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-2 pt-2 border-t border-slate-800 text-xs">
-                                        {Array.isArray(rec.matchedSkills) && rec.matchedSkills.length > 0 && (
-                                            <p className="text-emerald-300">
-                                                <span className="text-slate-400">Matched: </span>
-                                                {rec.matchedSkills.slice(0, 6).join(", ")}
-                                            </p>
-                                        )}
-                                        {Array.isArray(rec.missingSkills) && rec.missingSkills.length > 0 && (
-                                            <p className="text-rose-300">
-                                                <span className="text-slate-400">Missing: </span>
-                                                {rec.missingSkills.slice(0, 5).join(", ")}
-                                            </p>
-                                        )}
-                                    </div>
-                                </article>
-                            ))}
-                        </div>
-                    )}
+              <div className="flex items-end gap-2">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor={locFilterId} className="block text-[11px] font-semibold text-[#5C5C62] mb-1">
+                    Location
+                  </label>
+                  <input
+                    id={locFilterId}
+                    type="text"
+                    placeholder="Remote"
+                    value={filters.location}
+                    onChange={(e) => setFilters((p) => ({ ...p, location: e.target.value }))}
+                    className="w-full rounded-xl bg-[#F5F5F2] border border-black/10 px-3 py-2 text-xs text-[#1D1D1F] placeholder:text-[#75756E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#131312]"
+                  />
                 </div>
-            )}
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#77D896] hover:bg-[#66CA87] text-[#0D1610] text-xs font-bold px-4 py-2 shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312]"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+          </form>
+          </BlurReveal>
 
-            {/* LIVE MARKET SEARCH TAB */}
-            {activeTab === TAB_LIVE && (
-                <div className="space-y-5">
-                    <div className="flex items-center justify-between gap-4">
-                        <p className="text-sm text-slate-400">
-                            External openings fetched via the backend Adzuna job query for your latest detected skills.
+          {recError && (
+            <div role="alert" className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-4 text-sm text-[#B91C1C] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{recError}</span>
+            </div>
+          )}
+
+          {recLoading ? (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {[1, 2, 3, 4, 5, 6].map((idx) => (
+                <div key={idx} className="h-56 rounded-[24px] bg-white border border-black/[0.06] animate-pulse" />
+              ))}
+            </div>
+          ) : recommended.length === 0 ? (
+            <div className="rounded-[28px] bg-white border border-black/[0.06] bento-shadow p-12 text-center space-y-2">
+              <Briefcase className="w-7 h-7 text-[#5C5C62] mx-auto" aria-hidden="true" />
+              <p className="text-base font-semibold text-[#1D1D1F]">No matching catalog roles found</p>
+              <p className="text-xs text-[#5C5C62] max-w-md mx-auto">
+                Upload a resume first or adjust your filter criteria to see tailored role recommendations.
+              </p>
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {recommended.map((rec, idx) => (
+                <BlurReveal key={rec.roleId || rec.roleKey || idx} delay={Math.min(idx * 0.05, 0.35)} blur={10} className="h-full">
+                <article
+                  className="h-full flex flex-col justify-between rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-6 hover:-translate-y-0.5 transition-transform"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708]">
+                          {rec.level || "Catalog Role"}
                         </p>
-                        <button
-                            type="button"
-                            onClick={fetchLiveJobs}
-                            disabled={liveLoading}
-                            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium text-slate-100 transition-colors shrink-0 disabled:opacity-60"
-                        >
-                            {liveLoading ? "Refreshing…" : "Refresh Live Feed"}
-                        </button>
+                        <h2 className="mt-1 text-lg font-bold tracking-tight text-[#1D1D1F] leading-snug">
+                          {rec.role || rec.title}
+                        </h2>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold font-mono tabular-nums border ${
+                          rec.evaluationStatus === "PARTIAL_EVALUATION"
+                            ? "bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]"
+                            : "bg-[#DCFCE7] border-[#BBF7D0] text-[#166534]"
+                        }`}
+                      >
+                        {rec.matchPercentage}%
+                      </span>
                     </div>
 
-                    {liveLoading ? (
-                        <p className="text-sm text-slate-400 animate-pulse">Fetching live jobs…</p>
-                    ) : liveError ? (
-                        <div
-                            role="alert"
-                            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
-                        >
-                            {liveError}
-                        </div>
-                    ) : liveJobs.length === 0 ? (
-                        <p className="text-sm text-slate-400">
-                            No live external openings matched. Analyze a resume first or check API configuration.
-                        </p>
-                    ) : (
-                        <div className="grid md:grid-cols-2 gap-5">
-                            {liveJobs.map((job, idx) => (
-                                <JobCard
-                                    key={job.link || idx}
-                                    job={job}
-                                    onSaved={fetchSavedJobs}
-                                />
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* SAVED JOBS TAB */}
-            {activeTab === TAB_SAVED && (
-                <div className="space-y-4">
-                    {savedError && (
-                        <div
-                            role="alert"
-                            className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200"
-                        >
-                            {savedError}
-                        </div>
+                    {rec.matchReason && (
+                      <p className="text-xs text-[#5C5C62] leading-relaxed">{rec.matchReason}</p>
                     )}
 
-                    {savedLoading ? (
-                        <p className="text-sm text-slate-400 animate-pulse">Loading saved jobs…</p>
-                    ) : savedJobs.length === 0 ? (
-                        <div className="bg-[#111827]/90 border border-dashed border-slate-400/20 rounded-2xl p-8 text-center space-y-2">
-                            <p className="text-base font-semibold text-slate-200">
-                                No saved jobs yet
-                            </p>
-                            <p className="text-sm text-slate-400">
-                                Bookmark opportunities from the Live Market Search tab to track them here.
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="grid md:grid-cols-2 gap-5">
-                            {savedJobs.map((job) => (
-                                <article
-                                    key={job._id}
-                                    className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-5 flex flex-col justify-between gap-4"
-                                >
-                                    <div className="space-y-1 min-w-0">
-                                        <h2 className="text-base font-semibold text-slate-100 break-words">
-                                            {job.title}
-                                        </h2>
-                                        <p className="text-sm text-slate-300 truncate">
-                                            {job.company || "Company"}
-                                        </p>
-                                        <p className="text-xs text-slate-400 truncate">
-                                            {job.location || "Remote / Flexible"}
-                                        </p>
-                                    </div>
-
-                                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-800">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRemoveSaved(job._id)}
-                                            disabled={deletingId === job._id}
-                                            className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-colors disabled:opacity-60"
-                                        >
-                                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                            <span>{deletingId === job._id ? "Removing…" : "Remove"}</span>
-                                        </button>
-
-                                        {job.link && (
-                                            <a
-                                                href={job.link}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                            >
-                                                <span>Open Listing</span>
-                                                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                                            </a>
-                                        )}
-                                    </div>
-                                </article>
-                            ))}
-                        </div>
+                    {Array.isArray(rec.matchedSkills) && rec.matchedSkills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-2">
+                        {rec.matchedSkills.slice(0, 5).map((s) => (
+                          <span
+                            key={s}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#DCFCE7]/80 border border-[#BBF7D0] px-2 py-0.5 text-[11px] font-medium text-[#166534]"
+                          >
+                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                            {s}
+                          </span>
+                        ))}
+                      </div>
                     )}
-                </div>
-            )}
+
+                    {Array.isArray(rec.missingSkills) && rec.missingSkills.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {rec.missingSkills.slice(0, 4).map((s) => (
+                          <span
+                            key={s}
+                            className="rounded-md bg-[#F5F5F2] border border-black/8 px-2 py-0.5 text-[11px] font-medium text-[#5C5C62]"
+                          >
+                            Missing: {s}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-5 pt-4 border-t border-black/[0.06] flex items-center justify-between text-[11px] text-[#5C5C62]">
+                    <span className="font-mono">
+                      {rec.evaluationStatus === "PARTIAL_EVALUATION" ? "Core Skills Match" : "Full Skills Match"}
+                    </span>
+                    {rec.salaryRange && <span className="font-medium text-[#1D1D1F]">{rec.salaryRange}</span>}
+                  </div>
+                </article>
+                </BlurReveal>
+              ))}
+            </div>
+          )}
         </div>
-    );
+      )}
+
+      {/* LIVE FEED TAB */}
+      {activeTab === "live" && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-5">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708]">
+                Live Openings
+              </p>
+              <p className="text-sm text-[#1D1D1F] font-semibold">
+                Real-time job postings tailored to the core skills on your latest resume.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchLiveJobs}
+              disabled={liveLoading}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#131312] hover:bg-[#272724] text-[#F5F5F0] text-xs font-semibold px-4 py-2.5 disabled:opacity-60 transition-colors"
+            >
+              {liveLoading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  Refreshing…
+                </>
+              ) : (
+                "Refresh feed"
+              )}
+            </button>
+          </div>
+
+          {liveError && (
+            <div role="alert" className="rounded-2xl bg-[#FEF3C7] border border-[#FDE68A] p-5 text-sm text-[#92400E]">
+              {liveError}
+            </div>
+          )}
+
+          {liveLoading ? (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {[1, 2, 3].map((idx) => (
+                <div key={idx} className="h-48 rounded-[24px] bg-white border border-black/[0.06] animate-pulse" />
+              ))}
+            </div>
+          ) : liveJobs.length === 0 && !liveError ? (
+            <div className="rounded-[28px] bg-white border border-black/[0.06] bento-shadow p-12 text-center text-sm text-[#5C5C62]">
+              No live postings matched right now. Analyze a resume or refresh again.
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {liveJobs.map((job, idx) => (
+                <BlurReveal key={job.link || idx} delay={Math.min(idx * 0.05, 0.3)} blur={10} className="h-full">
+                  <JobCard job={job} onSaved={fetchSavedJobs} />
+                </BlurReveal>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SAVED JOBS TAB */}
+      {activeTab === "saved" && (
+        <div className="space-y-6">
+          {savedError && (
+            <div role="alert" className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-4 text-sm text-[#B91C1C]">
+              {savedError}
+            </div>
+          )}
+
+          {savedLoading ? (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {[1, 2, 3].map((idx) => (
+                <div key={idx} className="h-44 rounded-[24px] bg-white border border-black/[0.06] animate-pulse" />
+              ))}
+            </div>
+          ) : savedJobs.length === 0 ? (
+            <div className="rounded-[28px] bg-white border border-black/[0.06] bento-shadow p-12 text-center space-y-2">
+              <Bookmark className="w-7 h-7 text-[#5C5C62] mx-auto" aria-hidden="true" />
+              <p className="text-base font-semibold text-[#1D1D1F]">No saved jobs yet</p>
+              <p className="text-xs text-[#5C5C62]">
+                Save roles from the Live Job Listings tab to track opportunities privately.
+              </p>
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {savedJobs.map((job, idx) => (
+                <BlurReveal key={job._id || job.link} delay={Math.min(idx * 0.05, 0.3)} blur={10} className="h-full">
+                <article
+                  className="h-full flex flex-col justify-between rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-6"
+                >
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708] truncate">
+                      {job.company || "Company"}
+                    </p>
+                    <h2 className="mt-1 text-lg font-bold text-[#1D1D1F] leading-snug">
+                      {job.title}
+                    </h2>
+                    <p className="mt-2 text-xs text-[#5C5C62]">{job.location || "Remote / Flexible"}</p>
+                  </div>
+
+                  <div className="mt-5 pt-4 border-t border-black/[0.06] flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSaved(job._id)}
+                      disabled={removingId === job._id}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] px-3.5 py-2 text-xs font-semibold text-[#B91C1C] transition-colors disabled:opacity-60"
+                    >
+                      {removingId === job._id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      Remove
+                    </button>
+
+                    {job.link && (
+                      <a
+                        href={job.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#131312] hover:bg-[#272724] text-[#F5F5F0] px-3.5 py-2 text-xs font-semibold transition-colors"
+                      >
+                        Apply
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </article>
+                </BlurReveal>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }

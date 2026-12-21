@@ -1,41 +1,34 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
-  --bg-canvas: #090d16;
-  --bg-surface: #111827;
-  --bg-elevated: #162032;
-  --border-subtle: rgba(148, 163, 184, 0.16);
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --accent-primary: #3b82f6;
-  --signal-verified: #10b981;
-  --signal-partial: #f59e0b;
-  --signal-gap: #f43f5e;
+  color-scheme: light;
+  --porcelain: #f5f5f2;
+  --porcelain-soft: #f9f9f7;
+  --surface: #ffffff;
+  --ink: #1d1d1f;
+  --ink-muted: #5c5c62;
+  --ink-subtle: #787880;
+  --coral: #eb3e2d;
+  --coral-hover: #d93424;
+  --emerald: #15803d;
+  --emerald-soft: #dcfce7;
+  --mint: #77d896;
+  --amber-eyebrow: #b54708;
+  --border-porcelain: rgba(29, 29, 31, 0.09);
 }
 
 @layer base {
   html {
     font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
+    background-color: var(--porcelain);
+    color: var(--ink);
+    scroll-behavior: smooth;
   }
 
   body {
     @apply antialiased overflow-x-hidden;
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
-  }
-
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    background:
-      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(59, 130, 246, 0.14), transparent 65%),
-      radial-gradient(ellipse 60% 40% at 85% 10%, rgba(16, 185, 129, 0.06), transparent 60%);
-    pointer-events: none;
-    z-index: -1;
+    background-color: var(--porcelain);
+    color: var(--ink);
   }
 
   button:not(:disabled),
@@ -43,15 +36,26 @@
   select:not(:disabled) {
     cursor: pointer;
   }
+}
 
-  select option {
-    background-color: #0f172a;
-    color: #f8fafc;
-  }
+.font-editorial {
+  font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.bento-shadow {
+  box-shadow:
+    0 1px 2px rgba(29, 29, 31, 0.04),
+    0 12px 32px -12px rgba(29, 29, 31, 0.08);
+}
+
+.sticker-shadow {
+  box-shadow:
+    0 2px 6px rgba(29, 29, 31, 0.06),
+    0 16px 32px -10px rgba(29, 29, 31, 0.14);
 }
 
 @media (prefers-reduced-motion: reduce) {

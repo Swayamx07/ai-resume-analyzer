@@ -1,132 +1,158 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { UserPlus } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import API from "../api";
+import { AlertCircle, ArrowRight, Loader2, CheckCircle2 } from "lucide-react";
 import HeroBackground from "../components/HeroBackground";
+import { BrandMark } from "../components/DashboardLayout";
+import { HeroBlurMount } from "../components/MotionReveal";
 
-function Register() {
-    const [name, setName] = useState("");
-    const [email, setEmail] = useState("");
-    const [password, setPassword] = useState("");
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
+export default function Register() {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
-    const navigate = useNavigate();
+  const navigate = useNavigate();
 
-    const handleRegister = async (e) => {
-        e.preventDefault();
-        setError("");
-        setLoading(true);
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      await API.post("/auth/register", { name, email, password });
+      navigate("/login");
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to register account.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
-        try {
-            await API.post("/auth/register", { name, email, password });
-            navigate("/login");
-        } catch (err) {
-            setError(err?.response?.data?.message || "Registration failed. Check your details and try again.");
-        } finally {
-            setLoading(false);
-        }
-    };
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F5F5F2] text-[#1D1D1F] relative overflow-hidden">
+      <HeroBackground />
 
-    return (
-        <div className="relative min-h-screen flex flex-col items-center justify-center px-4 py-10">
-            <HeroBackground />
-
-            <div className="w-full max-w-md space-y-6">
-                <div className="text-center space-y-2">
-                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-sky-300">
-                        <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>New Workspace Account</span>
-                    </div>
-                    <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-50 text-balance">
-                        Create your account
-                    </h1>
-                    <p className="text-sm text-slate-400">
-                        Track resume evaluations, skill gaps, and target roles over time.
-                    </p>
-                </div>
-
-                <div className="bg-[#111827]/90 border border-slate-400/15 rounded-2xl p-6 sm:p-8 shadow-2xl">
-                    <form onSubmit={handleRegister} className="space-y-4">
-                        <div className="space-y-1.5">
-                            <label htmlFor="reg-name" className="block text-sm font-medium text-slate-200">
-                                Full name
-                            </label>
-                            <input
-                                id="reg-name"
-                                name="name"
-                                type="text"
-                                autoComplete="name"
-                                placeholder="Alex Mercer…"
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-slate-700 text-slate-100 text-sm placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                minLength={2}
-                                required
-                            />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <label htmlFor="reg-email" className="block text-sm font-medium text-slate-200">
-                                Email address
-                            </label>
-                            <input
-                                id="reg-email"
-                                name="email"
-                                type="email"
-                                autoComplete="email"
-                                spellCheck={false}
-                                placeholder="you@example.com…"
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-slate-700 text-slate-100 text-sm placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                required
-                            />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <label htmlFor="reg-password" className="block text-sm font-medium text-slate-200">
-                                Password (minimum 8 characters)
-                            </label>
-                            <input
-                                id="reg-password"
-                                name="password"
-                                type="password"
-                                autoComplete="new-password"
-                                placeholder="At least 8 characters…"
-                                className="w-full px-3.5 py-2.5 rounded-xl bg-[#090d16] border border-slate-700 text-slate-100 text-sm placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                minLength={8}
-                                required
-                            />
-                        </div>
-
-                        {error && (
-                            <div role="alert" aria-live="polite" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-200">
-                                {error}
-                            </div>
-                        )}
-
-                        <button
-                            type="submit"
-                            disabled={loading}
-                            className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-sm font-medium text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                        >
-                            {loading ? "Creating account…" : "Create account"}
-                        </button>
-
-                        <p className="text-sm text-slate-400 text-center pt-2">
-                            Already have an account?{" "}
-                            <Link to="/login" className="text-sky-400 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 rounded">
-                                Sign in
-                            </Link>
-                        </p>
-                    </form>
-                </div>
-            </div>
+      {/* Light Porcelain Top Bar */}
+      <header className="relative z-20 bg-white/85 backdrop-blur-md text-[#1D1D1F] border-b border-black/[0.07]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
+          <BrandMark />
+          <Link
+            to="/login"
+            className="text-sm font-semibold text-[#5C5C62] hover:text-[#EB3E2D] transition-colors"
+          >
+            Sign in →
+          </Link>
         </div>
-    );
-}
+      </header>
 
-export default Register;
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-12">
+        <HeroBlurMount blur={12} className="w-full max-w-md">
+        <div className="w-full bg-white border border-black/[0.06] rounded-[28px] bento-shadow p-8 sm:p-10">
+          <div className="mb-7">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-[#B54708] mb-2">
+              Free Account
+            </p>
+            <h1 className="font-editorial text-4xl font-normal tracking-tight text-[#1D1D1F]">
+              Create your studio
+            </h1>
+            <p className="mt-1.5 text-sm text-[#5C5C62]">
+              Start scoring resumes against verifiable role standards and real job postings.
+            </p>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="mb-6 flex items-start gap-2.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3.5 text-sm text-[#B91C1C]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleRegister} className="space-y-4">
+            <div>
+              <label htmlFor="reg-name" className="block text-xs font-semibold text-[#1D1D1F] mb-1.5">
+                Full name
+              </label>
+              <input
+                id="reg-name"
+                type="text"
+                required
+                minLength={2}
+                autoComplete="name"
+                placeholder="Alex Morgan"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-4 py-3 bg-[#F5F5F2] border border-black/10 rounded-xl text-sm text-[#1D1D1F] placeholder-[#75756E] focus:outline-none focus:bg-white focus:border-[#1D1D1F] focus:ring-2 focus:ring-[#1D1D1F]/10 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="reg-email" className="block text-xs font-semibold text-[#1D1D1F] mb-1.5">
+                Email address
+              </label>
+              <input
+                id="reg-email"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="you@domain.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full px-4 py-3 bg-[#F5F5F2] border border-black/10 rounded-xl text-sm text-[#1D1D1F] placeholder-[#75756E] focus:outline-none focus:bg-white focus:border-[#1D1D1F] focus:ring-2 focus:ring-[#1D1D1F]/10 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="reg-password" className="block text-xs font-semibold text-[#1D1D1F] mb-1.5">
+                Password <span className="font-normal text-[#5C5C62]">(min 8 characters)</span>
+              </label>
+              <input
+                id="reg-password"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Create a strong password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-4 py-3 bg-[#F5F5F2] border border-black/10 rounded-xl text-sm text-[#1D1D1F] placeholder-[#75756E] focus:outline-none focus:bg-white focus:border-[#1D1D1F] focus:ring-2 focus:ring-[#1D1D1F]/10 transition-colors"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full mt-2 bg-[#1D1D1F] hover:bg-[#333336] disabled:opacity-60 text-white text-sm font-semibold py-3.5 px-4 rounded-xl transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D1D1F] focus-visible:ring-offset-2"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  Creating account…
+                </>
+              ) : (
+                <>
+                  Create free account
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </>
+              )}
+            </button>
+          </form>
+
+          <div className="mt-6 pt-5 border-t border-black/[0.06] flex items-center justify-between text-xs text-[#5C5C62]">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#15803D]" aria-hidden="true" />
+              Free to start · No card needed
+            </span>
+            <Link to="/login" className="font-semibold text-[#1D1D1F] hover:text-[#EB3E2D] transition-colors">
+              Already have an account?
+            </Link>
+          </div>
+        </div>
+        </HeroBlurMount>
+      </main>
+    </div>
+  );
+}

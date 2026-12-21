@@ -1,9 +1,10 @@
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 
 import DashboardLayout from "./components/DashboardLayout";
 import ProtectedRoute from "./components/ProtectedRoute";
 
+import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import DashboardHome from "./pages/DashboardHome";
@@ -15,10 +16,10 @@ const MotionDiv = motion.div;
 
 const PageWrapper = ({ children }) => (
   <MotionDiv
-    initial={{ opacity: 0, y: 8 }}
-    animate={{ opacity: 1, y: 0 }}
-    exit={{ opacity: 0, y: -8 }}
-    transition={{ duration: 0.2, ease: "easeOut" }}
+    initial={{ opacity: 0, y: 8, filter: "blur(6px)" }}
+    animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+    exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
+    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
   >
     {children}
   </MotionDiv>
@@ -30,7 +31,7 @@ function AppRoutes() {
   return (
     <AnimatePresence mode="wait">
       <Routes location={location} key={location.pathname}>
-        <Route path="/" element={<Navigate to="/login" replace />} />
+        <Route path="/" element={<PageWrapper><Landing /></PageWrapper>} />
 
         <Route path="/login" element={<PageWrapper><Login /></PageWrapper>} />
         <Route path="/register" element={<PageWrapper><Register /></PageWrapper>} />
