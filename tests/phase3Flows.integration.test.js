@@ -216,4 +216,27 @@ test("P3-01, P3-02, P3-03, P3-05, P3-06, P3-07: JD analysis, PDF report download
     assert.strictEqual(recs.length, 1);
     assert.strictEqual(recs[0].roleKey, "full-stack-developer");
     assert(recs[0].matchReason.includes("Matched 5/5 verified skills"));
+
+    // 7. General Resume Audit (No JD & No Role) returns deterministic 0-100 score + PDF report
+    const generalForm = new FormData();
+    generalForm.append(
+        "resume",
+        new Blob(
+            [buildPdf("Alex Dev | dev@example.com | github.com/alex\nTechnical Skills: JavaScript, Node.js, PostgreSQL, Docker\nExperience: Software Intern (2024 - 2025)\n- Built REST API reducing latency by 35%.\nProjects: Resume Tool\nEducation: B.Tech")],
+            { type: "application/pdf" }
+        ),
+        "general-audit.pdf"
+    );
+    generalForm.append("analysisMode", "general_audit");
+    const generalRes = await fetch(`${baseUrl}/analyze`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenA}` },
+        body: generalForm
+    });
+    assert.strictEqual(generalRes.status, 200);
+    const generalBody = await generalRes.json();
+    assert.strictEqual(generalBody.analysisMode, "general_audit");
+    assert(typeof generalBody.matchScore === "number" && generalBody.matchScore > 0 && generalBody.matchScore <= 100);
+    assert(generalBody.readinessBreakdown && generalBody.readinessBreakdown.breakdown);
+    assert.strictEqual(generalBody.compositeScore, generalBody.matchScore);
 });

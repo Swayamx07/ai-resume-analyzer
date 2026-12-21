@@ -127,11 +127,22 @@ function generateResumePdfReport(resumeDoc) {
     pushText(`Analyzed At: ${resumeDoc.createdAt ? new Date(resumeDoc.createdAt).toISOString() : "N/A"}`);
 
     pushHeading("Target Evaluation Profile");
-    pushText(`Mode: ${resumeDoc.analysisMode === "job_description" ? "Custom Job Description" : "Consolidated Role Catalogue"}`);
+    const modeLabelMap = {
+        job_description: "Custom Job Description",
+        general_audit: "General Resume Readiness Audit (No JD)",
+        live_market: "Live Market Consensus Profile",
+        role_template: "Consolidated Role Catalogue"
+    };
+    pushText(`Mode: ${modeLabelMap[resumeDoc.analysisMode] || "Consolidated Role Catalogue"}`);
     pushText(`Target Role / Title: ${resumeDoc.role || "N/A"}`);
     if (resumeDoc.roleKey) pushText(`Role Key: ${resumeDoc.roleKey}`);
     if (Array.isArray(resumeDoc.roleSourceRows) && resumeDoc.roleSourceRows.length > 0) {
         pushText(`CSV Source Rows: ${resumeDoc.roleSourceRows.join(", ")}`);
+    }
+    if (resumeDoc.liveMarketMeta && resumeDoc.liveMarketMeta.postingsAnalyzed > 0) {
+        pushText(
+            `Live Market Sources: ${(resumeDoc.liveMarketMeta.providers || []).join(", ")} (${resumeDoc.liveMarketMeta.postingsAnalyzed} postings analyzed)`
+        );
     }
     if (resumeDoc.targetDescription) {
         pushText(`Target Job Description Excerpt: ${resumeDoc.targetDescription.slice(0, 600)}`);
@@ -139,12 +150,24 @@ function generateResumePdfReport(resumeDoc) {
 
     pushHeading("Deterministic ATS Score Breakdown (Option S2)");
     const scoreText = resumeDoc.scoreDisplay || (resumeDoc.matchScore !== null && resumeDoc.matchScore !== undefined ? `${resumeDoc.matchScore}%` : "Requirements need review");
-    pushText(`Match Score: ${scoreText}`, true);
+    pushText(`Verified Match Score: ${scoreText}`, true);
+    if (typeof resumeDoc.compositeScore === "number") {
+        pushText(`Overall Composite ATS Readiness: ${resumeDoc.compositeScore}/100`, true);
+        if (resumeDoc.compositeFormula) pushText(`Composite Formula: ${resumeDoc.compositeFormula}`);
+    }
     pushText(`Evaluation Status: ${resumeDoc.evaluationStatus || "COMPLETE_EVALUATION"}`);
     if (resumeDoc.scoreFormulaExplanation) {
         pushText(`Calculation: ${resumeDoc.scoreFormulaExplanation}`);
     }
     pushText(`Resume Structure Score: ${resumeDoc.structureScore ?? 0}%`);
+
+    if (resumeDoc.readinessBreakdown && resumeDoc.readinessBreakdown.breakdown) {
+        const rb = resumeDoc.readinessBreakdown.breakdown;
+        pushText(
+            `Readiness Pillars: Structure ${rb.structureAndContact ?? 0}/25, Impact ${rb.quantifiableImpact ?? 0}/25, ` +
+            `Tech Proof ${rb.technicalDepthAndEvidence ?? 0}/30, Role Fit ${rb.marketFit ?? 0}/20`
+        );
+    }
 
     if (resumeDoc.evaluationStatus === "PARTIAL_EVALUATION" || resumeDoc.evaluationStatus === "NEEDS_REVIEW") {
         pushText("Evaluation Limitation: Generic or unverifiable requirements were excluded from the numeric denominator and require human review.", true);

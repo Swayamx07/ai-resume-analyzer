@@ -2,6 +2,7 @@ const axios = require("axios");
 const jobRoleRepository = require("../repositories/jobRoleRepository");
 const resumeRepository = require("../repositories/resumeRepository");
 const recommendJobs = require("../utils/recommendJobs");
+const { stripHtmlTags } = require("../utils/liveMarketRoles");
 
 async function listRoles() {
     return jobRoleRepository.listRolesForCatalogue();
@@ -57,7 +58,8 @@ async function fetchExternalJobsForUser(userId) {
         title: typeof job?.title === "string" ? job.title : "Untitled Role",
         company: typeof job?.company?.display_name === "string" ? job.company.display_name : "Unknown Company",
         location: typeof job?.location?.display_name === "string" ? job.location.display_name : location,
-        link: typeof job?.redirect_url === "string" ? job.redirect_url : ""
+        link: typeof job?.redirect_url === "string" ? job.redirect_url : "",
+        description: stripHtmlTags(job?.description || "").slice(0, 600)
     }));
 
     return { status: 200, body: { jobs } };

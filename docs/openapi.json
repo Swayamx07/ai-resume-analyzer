@@ -147,7 +147,7 @@
         "type": "object",
         "properties": {
           "_id": { "type": "string" },
-          "analysisMode": { "type": "string", "enum": ["role_template", "job_description"] },
+          "analysisMode": { "type": "string", "enum": ["role_template", "job_description", "general_audit", "live_market"] },
           "role": { "type": "string" },
           "roleId": { "type": "string", "nullable": true },
           "roleKey": { "type": "string", "nullable": true },
@@ -185,6 +185,11 @@
           "detectedSkills": { "type": "array", "items": { "type": "string" } },
           "certifications": { "type": "array", "items": { "type": "string" } },
           "scoreFormulaExplanation": { "type": "string" },
+          "compositeScore": { "type": "integer", "nullable": true },
+          "compositeFormula": { "type": "string" },
+          "readinessScore": { "type": "integer" },
+          "readinessBreakdown": { "type": "object", "nullable": true },
+          "liveMarketMeta": { "type": "object", "nullable": true },
           "scoreBreakdown": { "type": "object" },
           "aiFeedback": { "$ref": "#/components/schemas/AiFeedback" },
           "aiError": {
@@ -351,7 +356,7 @@
     "/api/analyze": {
       "post": {
         "tags": ["Analysis & Resumes"],
-        "summary": "Upload a PDF resume and evaluate against either a consolidated JobRole or a custom Job Description",
+        "summary": "Upload a PDF resume and evaluate via consolidated role profile, custom job description, general readiness audit (no JD), or live market consensus",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -362,8 +367,8 @@
                 "required": ["resume"],
                 "properties": {
                   "resume": { "type": "string", "format": "binary", "description": "PDF file <= 5MB and <= 20 pages beginning with %PDF-x.y" },
-                  "analysisMode": { "type": "string", "enum": ["role_template", "job_description"], "default": "role_template" },
-                  "role": { "type": "string", "description": "Role display title (or custom title in job_description mode)" },
+                  "analysisMode": { "type": "string", "enum": ["role_template", "job_description", "general_audit", "live_market"], "default": "role_template" },
+                  "role": { "type": "string", "description": "Role display title, market target title (live_market), or custom label (job_description / general_audit)" },
                   "roleId": { "type": "string", "description": "Consolidated JobRole MongoDB ObjectId" },
                   "roleKey": { "type": "string", "description": "Normalized role key (e.g. full-stack-developer)" },
                   "jobDescription": { "type": "string", "description": "Required when analysisMode is job_description (20 to 15000 chars)" }

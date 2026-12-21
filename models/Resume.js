@@ -55,7 +55,15 @@ const resumeSchema = new mongoose.Schema(
 
         roleResolutionMethod: {
             type: String,
-            enum: ["direct_id", "direct_key", "inferred_from_legacy_title", "job_description", ""],
+            enum: [
+                "direct_id",
+                "direct_key",
+                "inferred_from_legacy_title",
+                "job_description",
+                "general_audit",
+                "live_market_consensus",
+                ""
+            ],
             default: ""
         },
 
@@ -66,8 +74,27 @@ const resumeSchema = new mongoose.Schema(
 
         analysisMode: {
             type: String,
-            enum: ["role_template", "job_description"],
+            enum: ["role_template", "job_description", "general_audit", "live_market"],
             default: "role_template"
+        },
+
+        compositeScore: Number,
+
+        compositeFormula: {
+            type: String,
+            default: ""
+        },
+
+        readinessScore: Number,
+
+        readinessBreakdown: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
+        },
+
+        liveMarketMeta: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
         },
 
         targetDescription: {

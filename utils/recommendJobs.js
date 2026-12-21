@@ -83,7 +83,11 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                     ? `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} verified skills (${s2.matchScore}%); ${s2.unverifiableCount} generic item(s) excluded.`
                     : `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} verified skills (${s2.matchScore}%).`;
 
+                const confidenceAdjustedScore =
+                    s2.matchScore * (0.65 + 0.35 * Math.min(1, (s2.verifiableSkillCount || 0) / 8));
+
                 return {
+                    _sortConfidence: confidenceAdjustedScore,
                     _id: role._id,
                     roleId: role._id,
                     role: title,
@@ -107,6 +111,9 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
             })
             .filter(Boolean)
             .sort((a, b) => {
+                if (Math.abs(b._sortConfidence - a._sortConfidence) > 0.001) {
+                    return b._sortConfidence - a._sortConfidence;
+                }
                 if (b.matchPercentage !== a.matchPercentage) {
                     return b.matchPercentage - a.matchPercentage;
                 }
@@ -118,7 +125,8 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                 }
                 return a.title.localeCompare(b.title);
             })
-            .slice(0, safeLimit);
+            .slice(0, safeLimit)
+            .map(({ _sortConfidence, ...clean }) => clean);
 
         return scoredRoles;
     } catch (error) {

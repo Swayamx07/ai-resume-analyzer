@@ -127,6 +127,17 @@
 - **Decision:** Replace the `@google/genai` client in `utils/aiFeedback.js` with a zero-dependency Groq Chat Completions client over native Node `fetch` targeting `https://api.groq.com/openai/v1/chat/completions` (`GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, `response_format: { type: "json_object" }`), strip any `<think>` reasoning wrappers before parsing JSON, remove `@google/genai`, scrub `gsk_` secrets in both `aiFeedback.js` and `utils/logger.js`, rename metrics cleanly to `ai` in `utils/metrics.js`, and replace `test-gemini.mjs` with `test-groq.mjs`.
 - **Consequences:** Zero external AI SDK dependency bloat (`npm ci` lockfile kept synced), identical downstream contract (`summary`, `strengths`, `missingSkills`, `suggestions`, `careerAdvice`), deterministic Option S2 scores untouched, and `response_format: { type: "json_object" }` guarantees valid JSON across Groq models while `parseAndValidateFeedback()` enforces strict field presence. Free-tier rate limits (`429`) remain fail-fast and require no paid plan.
 
+## ADR-019 — Add No-JD General Readiness Audit, Live Market Consensus Fallback, and Composite Scoring
+
+- **Status:** ACCEPTED and VERIFIED (2026-12-21)
+- **Context:** Pure Option S2 keyword match scores (`matchScore`) hit `100%` on tiny 2–4 skill CSV roles even when a resume lacked an Experience section or quantified metrics, while `155 / 351` `NEEDS_REVIEW` CSV roles returned zero numeric score and No-JD uploads were unsupported.
+- **Decision:**
+  1. Introduce `utils/resumeQualityScorer.js` (`calculateResumeReadiness` across Structure & Contact `25`, Quantifiable Impact `25`, Tech Depth & Proof `30`, and Weighted Role Fit `20`) supporting a dedicated `general_audit` mode when no JD/role is provided.
+  2. Harden `utils/resumeSectionAnalyzer.js` (word boundaries eliminating `"international"`/`"internet"` false positives on `"intern"`) and `utils/skillExtractor.js` (canonicalizing `HTML5`->`HTML`, `CSS3`->`CSS`, guarding bare `"ui"`, `"ux"`, `"cn"`, `"ai"`, `"ml"`, `"api"`).
+  3. Add `utils/liveMarketRoles.js` (6h TTL-cached consensus extractor across Adzuna / Remotive / Arbeitnow `description` payloads, skipped cleanly in offline tests unless `fetcher` is injected) so `NEEDS_REVIEW` roles or free-text market titles evaluate against real live postings without static CSV bloat.
+  4. Preserve existing `matchScore` Option S2 API contracts (`ADR-006`) while surfacing `compositeScore` (`computeCompositeAtsScore`) and confidence-weighted ordering in `utils/recommendJobs.js` (stopping trivial `2/2` roles from outranking `11/12` full-stack matches).
+- **Consequences:** Candidates always receive an explainable, realistic numeric score even with zero JD or review-flagged roles, existing regression contracts and historical records remain untouched, and false positives on prose/tiny roles are eliminated.
+
 ## Open decisions
 
 1. **Production LLM provider and privacy terms:** OPEN. Re-evaluate Groq free-tier limitations, provider data-use terms, quotas, reliability and cost before production.

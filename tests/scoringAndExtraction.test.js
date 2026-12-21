@@ -7,9 +7,15 @@ const analyzeSections = require("../utils/resumeSectionAnalyzer");
 const { resolveCanonicalSkill, getCanonicalKey } = require("../utils/skillResolver");
 
 test("Skill extraction preserves contextual boundaries and rejects false positives", () => {
-    const proseOnly = "I want to go to the next store to rest after playing a cd and drinking chai with my postman.";
+    const proseOnly = "I want to go to the next store to rest after playing a cd and drinking chai with my postman. International ui ux cn ai ml generic api usage.";
     const extracted = extractSkillsFromText(proseOnly);
     assert.deepStrictEqual(extracted, []);
+
+    const restOnly = extractSkillsFromText("Built REST API endpoints using HTML5 and CSS3.");
+    assert(restOnly.includes("REST API"));
+    assert(!restOnly.includes("API"), "REST API must not double-extract generic API");
+    assert(restOnly.includes("HTML") && !restOnly.includes("HTML5"), "HTML5 normalizes to canonical HTML");
+    assert(restOnly.includes("CSS") && !restOnly.includes("CSS3"), "CSS3 normalizes to canonical CSS");
 
     const realTech = "Languages: C, R, Golang, C++, C#. Web: Next.js, Node.js, REST API. DevOps: CI/CD, Operating Systems. Testing: Mocha & Chai, Postman API testing.";
     const techSkills = extractSkillsFromText(realTech);
@@ -57,7 +63,7 @@ test("Option S2 calculateScore is deterministic, monotonic, and handles NEEDS_RE
     assert.strictEqual(review.scoreDisplay, "Requirements need review");
 });
 
-test("Resume section analyzer detects standard sections accurately", () => {
+test("Resume section analyzer detects standard sections accurately and rejects substring false positives", () => {
     const res = analyzeSections("Email: dev@example.com\nSkills: JS\nEducation: B.Tech\nExperience: Intern\nProjects: ATS");
     assert.strictEqual(res.structureScore, 100);
     assert.deepStrictEqual(res.sections, {
@@ -67,4 +73,9 @@ test("Resume section analyzer detects standard sections accurately", () => {
         experience: true,
         projects: true
     });
+
+    const falsePositives = analyzeSections("Worked on international internal internet projection planning.");
+    assert.strictEqual(falsePositives.sections.experience, false);
+    assert.strictEqual(falsePositives.sections.projects, false);
+    assert.strictEqual(falsePositives.sections.contact, false);
 });

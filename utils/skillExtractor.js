@@ -1,8 +1,9 @@
 const skillsMap = require("../data/skillsMap");
 
 /**
- * Contextual matchers for ambiguous acronyms and short words (C, R, Go, Next, CD, OS).
- * Prevents false positives from common English prose (e.g. "go to university", "next project", "section C", "play a cd").
+ * Contextual matchers for ambiguous acronyms and short words.
+ * Prevents false positives from common English prose (e.g. "go to", "next project",
+ * "international", "api" duplicated inside "REST API", or bare "ui"/"ai"/"ml"/"cn").
  */
 const CONTEXTUAL_PATTERNS = [
     // C Programming Language
@@ -40,20 +41,53 @@ const CONTEXTUAL_PATTERNS = [
         skill: "REST API",
         pattern: /(?:\b(?:rest(?:ful)?\s*(?:api|apis|web\s+services?|endpoints?|architecture|services?)|restful)\b|\b(?:rest\s*[\/,]\s*(?:graphql|soap|grpc)|(?:graphql|soap|grpc)\s*[\/,]\s*rest)\b|\b(?:apis?|web\s+services?)\s*:[^.\n]*\b(rest)\b)/i
     },
-    // Chai Assertion Library (reject bare 'cup of chai')
+    // Generic API only when NOT simply part of "REST API" / "RESTful API"
+    {
+        skill: "API",
+        pattern: /(?<!\brest(?:ful)?\s)(?:\b(?:api\s+(?:design|development|gateway|integration|integrations|architecture|endpoints?)|web\s+apis?)\b|\b(?:skills?|backend|technologies?)\s*:[^.\n]*\bapis?\b)/i
+    },
+    // Chai Assertion Library
     {
         skill: "Chai",
         pattern: /(?:\b(?:chai\s*(?:assertion|assertions|library|framework)|mocha\s*[\/,&]\s*chai|chai\s*[\/,&]\s*mocha|test(?:ing)?\s+with\s+chai)\b|\b(?:testing|unit\s+tests?|test\s+frameworks?)\s*:[^.\n]*\b(chai)\b)/i
     },
-    // Postman API Platform (reject bare 'local postman delivers mail')
+    // Postman API Platform
     {
         skill: "Postman",
         pattern: /(?:\b(?:postman\s*(?:api|apis|tool|tools|collection|collections|workspace|client|testing)|api\s*(?:testing|development)\s*(?:with|in|using)?\s*postman|swagger\s*[\/,]\s*postman|postman\s*[\/,]\s*swagger)\b|\b(?:tools?|api\s*tools?|technologies?)\s*:[^.\n]*\b(postman)\b)/i
+    },
+    // UI Design (avoid matching URLs or unrelated short abbreviations; UI/UX has its own entry)
+    {
+        skill: "UI Design",
+        pattern: /(?:\b(?:ui\s+design|ui\s+development|user\s+interface(?:\s+design)?)\b|\b(?:skills?|design|frontend)\s*:[^.\n]*\bui\b)/i
+    },
+    // UX Design
+    {
+        skill: "UX Design",
+        pattern: /(?:\b(?:ux\s+design|ux\s+research|user\s+experience(?:\s+design)?)\b|\b(?:skills?|design|frontend)\s*:[^.\n]*\bux\b)/i
+    },
+    // Computer Networks (guard bare 'cn')
+    {
+        skill: "Computer Networks",
+        pattern: /(?:\bcomputer\s+networks?\b|\b(?:subjects?|coursework|core|skills?)\s*:[^.\n]*\bcn\b)/i
+    },
+    // Artificial Intelligence (guard bare 'ai' so filenames like ai-resume don't false-trigger)
+    {
+        skill: "Artificial Intelligence",
+        pattern: /(?:\b(?:artificial\s+intelligence|generative\s+ai|gen\s*ai|ai\s*[\/,&]\s*ml|ml\s*[\/,&]\s*ai)\b|\b(?:skills?|technologies?|focus|domains?)\s*:[^.\n]*\bai\b)/i
+    },
+    // Machine Learning (guard bare 'ml')
+    {
+        skill: "Machine Learning",
+        pattern: /(?:\b(?:machine\s+learning|ml\s+(?:engineer|engineering|models?|pipelines?)|ai\s*[\/,&]\s*ml|ml\s*[\/,&]\s*ai)\b|\b(?:skills?|technologies?|focus|domains?)\s*:[^.\n]*\bml\b)/i
     }
 ];
 
-// Keys explicitly guarded and matched via CONTEXTUAL_PATTERNS to avoid false positives
-const GUARDED_KEYS = new Set(["c", "r", "go", "next", "cd", "ci", "os", "rest", "chai", "postman"]);
+// Keys explicitly guarded via CONTEXTUAL_PATTERNS
+const GUARDED_KEYS = new Set([
+    "c", "r", "go", "next", "cd", "ci", "os", "rest", "chai", "postman",
+    "api", "apis", "ui", "ux", "cn", "ai", "ml", "artificial intelligence", "machine learning"
+]);
 
 function extractSkillsFromText(text) {
     if (!text || typeof text !== "string") {
@@ -62,7 +96,7 @@ function extractSkillsFromText(text) {
 
     const detected = new Set();
 
-    // 1. Run contextual matchers for ambiguous skills against raw text
+    // 1. Run contextual matchers against raw text
     for (const { skill, pattern } of CONTEXTUAL_PATTERNS) {
         if (pattern.test(text)) {
             detected.add(skill);
@@ -76,7 +110,7 @@ function extractSkillsFromText(text) {
         .replace(/[^\w\s.+#-]/g, " ")
         .replace(/\s+/g, " ");
 
-    // 3. Scan dictionary skills (skipping guarded ambiguous keys)
+    // 3. Scan dictionary skills (skipping guarded keys)
     for (const key in skillsMap) {
         const lowerKey = key.toLowerCase();
         if (GUARDED_KEYS.has(lowerKey)) {

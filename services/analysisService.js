@@ -5,9 +5,11 @@ const extractTextFromPDF = require("../utils/pdfParser");
 const extractSkillsFromText = require("../utils/skillExtractor");
 const calculateScore = require("../utils/calculateScore");
 const analyzeSections = require("../utils/resumeSectionAnalyzer");
+const { calculateResumeReadiness, computeCompositeAtsScore } = require("../utils/resumeQualityScorer");
 const recommendJobs = require("../utils/recommendJobs");
 const generateFeedback = require("../utils/aiFeedback");
 const { analyzeJobDescription } = require("../utils/jdAnalyzer");
+const { fetchMarketRoleRequirements } = require("../utils/liveMarketRoles");
 const jobRoleRepository = require("../repositories/jobRoleRepository");
 const resumeRepository = require("../repositories/resumeRepository");
 const metrics = require("../utils/metrics");
@@ -34,7 +36,15 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
     try {
         const params = roleParams || {};
         const rawJd = typeof params.jobDescription === "string" ? params.jobDescription.trim() : "";
-        const isJdMode = params.analysisMode === "job_description" || rawJd.length > 0;
+        const rawRole = typeof params.role === "string" ? params.role.trim() : "";
+        const rawRoleId = typeof params.roleId === "string" ? params.roleId.trim() : "";
+        const rawRoleKey = typeof params.roleKey === "string" ? params.roleKey.trim() : "";
+        const requestedMode = typeof params.analysisMode === "string" ? params.analysisMode.trim() : "";
+
+        const hasRoleLookup = Boolean(rawRole || rawRoleId || rawRoleKey);
+        const isJdMode = requestedMode === "job_description" || rawJd.length > 0;
+        const isLiveMarketRequested = requestedMode === "live_market";
+        const isGeneralAudit = requestedMode === "general_audit" || (!isJdMode && !isLiveMarketRequested && !hasRoleLookup);
 
         let selectedRole = null;
         let roleResolutionMethod = "";
@@ -42,6 +52,8 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
         let resolvedRoleTitle = "";
         let jdDetails = null;
         let scoringRoleData = null;
+        let analysisMode = "role_template";
+        let liveMarketMeta = null;
 
         if (isJdMode) {
             if (!rawJd || rawJd.length < 20 || rawJd.length > 15000) {
@@ -50,16 +62,47 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                     body: { message: "Job description must be between 20 and 15,000 characters" }
                 };
             }
+            analysisMode = "job_description";
             jdDetails = analyzeJobDescription(rawJd);
-            const customTitle = typeof params.role === "string" && params.role.trim()
-                ? params.role.trim().slice(0, 120)
-                : "Custom Job Description";
-            resolvedRoleTitle = customTitle;
+            resolvedRoleTitle = rawRole ? rawRole.slice(0, 120) : "Custom Job Description";
             roleResolutionMethod = "job_description";
             scoringRoleData = {
                 requiredSkills: [...jdDetails.requiredSkills, ...jdDetails.unverifiableRequirements],
                 optionalSkills: jdDetails.preferredSkills
             };
+        } else if (isGeneralAudit) {
+            analysisMode = "general_audit";
+            resolvedRoleTitle = rawRole ? rawRole.slice(0, 120) : "General Resume Readiness Audit";
+            roleResolutionMethod = "general_audit";
+        } else if (isLiveMarketRequested) {
+            if (!rawRole || rawRole.length < 2) {
+                return {
+                    status: 400,
+                    body: { message: "Please provide a target job title for Live Market analysis" }
+                };
+            }
+            const marketRole = await fetchMarketRoleRequirements(rawRole.slice(0, 120), {
+                fetcher: params.marketFetcher
+            });
+            if (marketRole && Array.isArray(marketRole.requiredSkills) && marketRole.requiredSkills.length > 0) {
+                analysisMode = "live_market";
+                resolvedRoleTitle = rawRole.slice(0, 120);
+                roleResolutionMethod = "live_market_consensus";
+                scoringRoleData = marketRole;
+                liveMarketMeta = marketRole.sourceMeta;
+            } else {
+                // Graceful fallback to General Readiness Audit when live market feeds return empty/offline
+                analysisMode = "general_audit";
+                resolvedRoleTitle = rawRole.slice(0, 120);
+                roleResolutionMethod = "general_audit";
+                liveMarketMeta = {
+                    mode: "live_market_unavailable",
+                    providers: [],
+                    postingsAnalyzed: 0,
+                    consensusThreshold: 0,
+                    sampleRoles: []
+                };
+            }
         } else {
             const resolved = await jobRoleRepository.resolveTargetRole(params);
             if (!resolved) {
@@ -70,6 +113,19 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             legacyRoleInferred = resolved.legacyRoleInferred;
             resolvedRoleTitle = selectedRole.displayTitle || selectedRole.title;
             scoringRoleData = selectedRole;
+
+            // Step 2: When a DB role cannot be reliably evaluated from CSV (NEEDS_REVIEW), attempt live market consensus fallback
+            if (selectedRole.canReliablyEvaluate === false) {
+                const marketRole = await fetchMarketRoleRequirements(resolvedRoleTitle, {
+                    fetcher: params.marketFetcher
+                });
+                if (marketRole && Array.isArray(marketRole.requiredSkills) && marketRole.requiredSkills.length > 0) {
+                    analysisMode = "live_market";
+                    roleResolutionMethod = "live_market_consensus";
+                    scoringRoleData = marketRole;
+                    liveMarketMeta = marketRole.sourceMeta;
+                }
+            }
         }
 
         const pdfStart = Date.now();
@@ -85,7 +141,6 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
         }
 
         const resumeSkills = extractSkillsFromText(resumeText);
-        const result = calculateScore(resumeSkills, scoringRoleData);
         const sectionAnalysis = analyzeSections(resumeText);
 
         let recommendedJobs = [];
@@ -95,9 +150,57 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             logger.warn("recommend_jobs_error", { requestId, message: err.message });
         }
 
+        const readiness = calculateResumeReadiness({
+            resumeText,
+            detectedSkills: resumeSkills,
+            sectionAnalysis,
+            recommendedJobs
+        });
+
+        let result;
+        let composite;
+        if (analysisMode === "general_audit") {
+            result = {
+                matchScore: readiness.overallScore,
+                scoreDisplay: `${readiness.overallScore}/100 (ATS Readiness)`,
+                evaluationStatus: "COMPLETE_EVALUATION",
+                matchedSkills: resumeSkills,
+                missingSkills: readiness.improvements,
+                matchedOptionalSkills: [],
+                missingOptionalSkills: [],
+                verifiableSkillCount: resumeSkills.length,
+                matchedVerifiableCount: resumeSkills.length,
+                totalRequirementsCount: 100,
+                unverifiableCount: 0,
+                unverifiableRequirements: [],
+                needsDataReview: false,
+                canReliablyEvaluate: true,
+                formulaExplanation: readiness.formulaExplanation
+            };
+            composite = {
+                compositeScore: readiness.overallScore,
+                formula: readiness.formulaExplanation
+            };
+        } else {
+            result = calculateScore(resumeSkills, scoringRoleData);
+            if (analysisMode === "live_market" && liveMarketMeta) {
+                result.scoreDisplay = `${result.matchScore}% (Live Market · ${liveMarketMeta.postingsAnalyzed} postings)`;
+                result.formulaExplanation = `${result.formulaExplanation} Derived from ${liveMarketMeta.postingsAnalyzed} live posting(s) via ${liveMarketMeta.providers.join(", ") || "market feeds"}.`;
+            }
+            composite = computeCompositeAtsScore({
+                verifiedSkillScore: result.matchScore,
+                evaluationStatus: result.evaluationStatus,
+                matchedOptionalCount: (result.matchedOptionalSkills || []).length,
+                optionalTotalCount: (result.matchedOptionalSkills || []).length + (result.missingOptionalSkills || []).length,
+                readinessScore: readiness.overallScore
+            });
+        }
+
         const aiContextTitle = isJdMode
             ? `${resolvedRoleTitle} (Required skills: ${jdDetails.requiredSkills.slice(0, 10).join(", ") || "see JD"})`
-            : resolvedRoleTitle;
+            : analysisMode === "live_market" && scoringRoleData?.requiredSkills?.length
+                ? `${resolvedRoleTitle} (Market skills: ${scoringRoleData.requiredSkills.slice(0, 10).join(", ")})`
+                : resolvedRoleTitle;
 
         let aiFeedback = null;
         let aiError = null;
@@ -139,7 +242,7 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             roleSourceRows,
             roleResolutionMethod,
             legacyRoleInferred,
-            analysisMode: isJdMode ? "job_description" : "role_template",
+            analysisMode,
             ...(isJdMode ? {
                 targetDescription: rawJd,
                 jdExtractionVersion: jdDetails.jdExtractionVersion,
@@ -149,6 +252,11 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             matchedOptionalSkills: result.matchedOptionalSkills,
             missingOptionalSkills: result.missingOptionalSkills,
             scoreFormulaExplanation: result.formulaExplanation,
+            compositeScore: composite.compositeScore,
+            compositeFormula: composite.formula,
+            readinessScore: readiness.overallScore,
+            readinessBreakdown: readiness,
+            ...(liveMarketMeta ? { liveMarketMeta } : {}),
             missingSkills: result.missingSkills,
             ...(aiFeedback ? { aiFeedback } : {}),
             structureScore: sectionAnalysis.structureScore,
@@ -158,6 +266,11 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
 
         const scoreBreakdown = {
             matchScore: result.matchScore,
+            compositeScore: composite.compositeScore,
+            compositeFormula: composite.formula,
+            readinessScore: readiness.overallScore,
+            readinessBreakdown: readiness,
+            ...(liveMarketMeta ? { liveMarketMeta } : {}),
             scoreDisplay: result.scoreDisplay,
             evaluationStatus: result.evaluationStatus,
             verifiableSkillCount: result.verifiableSkillCount,
@@ -178,9 +291,14 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             status: 200,
             body: {
                 _id: saved._id,
-                analysisMode: isJdMode ? "job_description" : "role_template",
+                analysisMode,
                 ...(isJdMode ? { jdDetails, targetDescription: rawJd } : {}),
                 matchScore: result.matchScore,
+                compositeScore: composite.compositeScore,
+                compositeFormula: composite.formula,
+                readinessScore: readiness.overallScore,
+                readinessBreakdown: readiness,
+                ...(liveMarketMeta ? { liveMarketMeta } : {}),
                 scoreDisplay: result.scoreDisplay,
                 evaluationStatus: result.evaluationStatus,
                 verifiableSkillCount: result.verifiableSkillCount,

@@ -69,10 +69,10 @@ module.exports = {
   "vue.js": "Vue.js",
 
   html: "HTML",
-  html5: "HTML5",
+  html5: "HTML",
 
   css: "CSS",
-  css3: "CSS3",
+  css3: "CSS",
 
   sass: "SASS",
   scss: "SCSS",
@@ -138,6 +138,19 @@ module.exports = {
   ".net": ".NET",
 
   hibernate: "Hibernate",
+
+  fastify: "Fastify",
+  prisma: "Prisma",
+  drizzle: "Drizzle ORM",
+  trpc: "tRPC",
+  kafka: "Kafka",
+  rabbitmq: "RabbitMQ",
+  grpc: "gRPC",
+  elasticsearch: "Elasticsearch",
+  prometheus: "Prometheus",
+  grafana: "Grafana",
+  playwright: "Playwright",
+  vitest: "Vitest",
 
   microservices: "Microservices",
 
