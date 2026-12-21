@@ -21,6 +21,7 @@ import {
 import HeroBackground from "../components/HeroBackground";
 import { BrandMark } from "../components/DashboardLayout";
 import { BlurReveal, HeroBlurMount } from "../components/MotionReveal";
+import { hasValidSession } from "../utils/authSession";
 import { motion, useScroll, useTransform } from "framer-motion";
 
 const MotionDiv = motion.div;
@@ -327,7 +328,7 @@ const HOW_IT_WORKS = [
 ];
 
 export default function Landing() {
-  const [hasSession] = useState(() => Boolean(localStorage.getItem("token")));
+  const [hasSession] = useState(hasValidSession);
 
   const primaryCtaTo = hasSession ? "/analyze" : "/register";
   const primaryCtaLabel = hasSession ? "Analyze resume" : "Start free analysis";
@@ -352,9 +353,11 @@ export default function Landing() {
             <a href="#transparency" className="hover:text-[#1D1D1F] transition-colors">
               Scoring rules
             </a>
-            <Link to="/jobs" className="hover:text-[#1D1D1F] transition-colors">
-              Explore roles
-            </Link>
+            {hasSession && (
+              <Link to="/jobs" className="hover:text-[#1D1D1F] transition-colors">
+                Explore roles
+              </Link>
+            )}
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -703,10 +706,16 @@ export default function Landing() {
             <Link to="/register" className="hover:text-[#1D1D1F] transition-colors">
               Create account
             </Link>
-            <Link to="/analyze" className="hover:text-[#1D1D1F] transition-colors">
+            <Link
+              to={hasSession ? "/analyze" : "/register"}
+              className="hover:text-[#1D1D1F] transition-colors"
+            >
               Analyze workspace
             </Link>
-            <Link to="/jobs" className="hover:text-[#1D1D1F] transition-colors">
+            <Link
+              to={hasSession ? "/jobs" : "/register"}
+              className="hover:text-[#1D1D1F] transition-colors"
+            >
               Explore roles
             </Link>
           </div>

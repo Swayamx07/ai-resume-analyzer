@@ -18,17 +18,26 @@ const docsRoutes = require("./routes/docsRoutes");
 const createResumeRouter = require("./routes/resumeRoutes");
 
 function resolveAllowedOrigins() {
-    const devOrigins = ["http://localhost:5173", "http://localhost:4173"];
+    const devOrigins = [
+        "http://localhost:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:4173"
+    ];
     const productionOrigins = (process.env.CORS_ORIGIN || "")
         .split(",")
         .map((origin) => origin.trim())
         .filter(Boolean);
+    if (process.env.NODE_ENV === "production" && productionOrigins.length === 0) {
+        console.warn("CORS configuration warning: NODE_ENV=production without CORS_ORIGIN; browser requests will be rejected.");
+    }
     return process.env.NODE_ENV === "production" ? productionOrigins : devOrigins;
 }
 
 function createApp(options = {}) {
     connectDB.attachDbListeners();
     const app = express();
+    app.set("trust proxy", 1);
     const allowedOrigins = Array.isArray(options.allowedOrigins)
         ? options.allowedOrigins
         : resolveAllowedOrigins();
@@ -90,8 +99,12 @@ app.createApp = createApp;
 
 if (process.env.NODE_ENV !== "test" && require.main === module) {
     connectDB();
-    const PORT = process.env.PORT || 5000;
-    app.listen(PORT, () => {
+    const PORT = process.env.PORT || 4000;
+    app.listen(PORT, (err) => {
+        if (err) {
+            console.error(`Failed to bind port ${PORT} (${err.code || "LISTEN_ERROR"}): ${err.message}`);
+            process.exit(1);
+        }
         console.log(`🚀 Server running on port ${PORT}`);
     });
 }

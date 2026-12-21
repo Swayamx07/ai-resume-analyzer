@@ -95,20 +95,20 @@ Copy `.env.example` to `.env` at the repository root (never commit `.env`):
 
 | Variable | Default / Example | Required | Description |
 |---|---|---|---|
-| `PORT` | `5000` | Optional | Express server listening port |
+| `PORT` | `4000` | Optional | Express server listening port |
 | `NODE_ENV` | `development` | Optional | Enables strict `CORS_ORIGIN` enforcement when `production` |
 | `MONGO_URI` | `mongodb://127.0.0.1:27017/ai-resume-analyzer` | **Required** | MongoDB connection string |
 | `JWT_SECRET` | `change_me_to_a_long_random_secret` | **Required** | HMAC signing secret for JWT auth |
 | `GROQ_API_KEY` | *(secret)* | Recommended | Groq API key (`gsk_...`; ATS scoring still works if omitted) |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Optional | Production Groq model supporting JSON object output |
-| `CORS_ORIGIN` | `http://localhost:5173` | **Prod Required** | Comma-separated allowed frontend origins in production |
+| `CORS_ORIGIN` | `http://localhost:4173` | **Prod Required** | Comma-separated allowed frontend origins in production |
 | `UPLOAD_TEMP_DIR` | *(OS temp dir)* | Optional | Override isolated temporary PDF upload directory |
 | `ADZUNA_ID` / `ADZUNA_KEY` | *(optional)* | Optional | Enables `/api/jobs/real` live job feed |
 
 For the frontend (`client/.env`):
 
 ```env
-VITE_API_URL=http://localhost:5000/api
+VITE_API_URL=http://localhost:4000/api
 ```
 
 ### 3. Catalogue Scripts (`scripts/`)
@@ -126,23 +126,23 @@ Source dataset: `IT_Job_Roles_Skills.csv` (`493` CSV rows -> `351` consolidated 
 ## Running Locally
 
 ```bash
-# Terminal 1 — Express backend (http://localhost:5000)
+# Terminal 1 — Express backend (http://localhost:4000)
 npm start
 
-# Terminal 2 — React/Vite frontend (http://localhost:5173)
+# Terminal 2 — React/Vite frontend (http://localhost:4173)
 npm --prefix client run dev
 ```
 
 Observability endpoints:
-- `GET http://localhost:5000/api/health` — Process uptime & liveness
-- `GET http://localhost:5000/api/ready` — MongoDB readiness ping + PDF/AI/DB latency metrics
+- `GET http://localhost:4000/api/health` — Process uptime & liveness
+- `GET http://localhost:4000/api/ready` — MongoDB readiness ping + PDF/AI/DB latency metrics
 
 ---
 
 ## API Documentation (OpenAPI 3.0.3)
 
-- **Raw JSON Specification:** [docs/openapi.json](./docs/openapi.json) or `GET http://localhost:5000/api/docs/openapi.json`
-- **HTML Endpoint Explorer (zero external scripts):** `GET http://localhost:5000/api/docs`
+- **Raw JSON Specification:** [docs/openapi.json](./docs/openapi.json) or `GET http://localhost:4000/api/docs/openapi.json`
+- **HTML Endpoint Explorer (zero external scripts):** `GET http://localhost:4000/api/docs`
 
 Implemented route groups:
 - `/api/health`, `/api/ready`, `/api/docs`, `/api/docs/openapi.json`

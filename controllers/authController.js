@@ -9,6 +9,39 @@ function normalizeEmail(rawEmail) {
     return rawEmail.trim().toLowerCase();
 }
 
+function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isDatabaseConnectivityError(err) {
+    const name = String(err?.name || "");
+    const message = String(err?.message || "");
+    return (
+        name.includes("Mongo") ||
+        message.includes("Client must be connected") ||
+        message.includes("ECONNREFUSED") ||
+        message.includes("ETIMEDOUT") ||
+        message.includes("buffering timed out")
+    );
+}
+
+async function findUserByNormalizedEmail(normalizedEmail, { lean = false } = {}) {
+    const exactQuery = User.findOne({ email: normalizedEmail });
+    const exactUser = lean && typeof exactQuery?.lean === "function"
+        ? await exactQuery.lean()
+        : await exactQuery;
+    if (exactUser) {
+        return exactUser;
+    }
+
+    // Fallback for legacy records stored before lowercase email normalization
+    const legacyRegex = new RegExp(`^${escapeRegExp(normalizedEmail)}$`, "i");
+    const legacyQuery = User.findOne({ email: legacyRegex });
+    return lean && typeof legacyQuery?.lean === "function"
+        ? await legacyQuery.lean()
+        : await legacyQuery;
+}
+
 exports.register = async (req, res) => {
     try {
         const { name, email, password } = req.body || {};
@@ -26,7 +59,7 @@ exports.register = async (req, res) => {
             return res.status(400).json({ message: "Password must be between 8 and 128 characters" });
         }
 
-        const existing = await User.findOne({ email: normalizedEmail }).lean();
+        const existing = await findUserByNormalizedEmail(normalizedEmail, { lean: true });
         if (existing) {
             return res.status(409).json({ message: "User exists" });
         }
@@ -50,6 +83,12 @@ exports.register = async (req, res) => {
         if (err && err.code === 11000) {
             return res.status(409).json({ message: "User exists" });
         }
+        if (isDatabaseConnectivityError(err)) {
+            console.error("Register database error:", err.message);
+            return res.status(503).json({
+                message: "Database temporarily unavailable. Please ensure MongoDB is running and try again."
+            });
+        }
         console.error("Register error:", err.message);
         return res.status(500).json({ message: "Registration failed" });
     }
@@ -69,8 +108,8 @@ exports.login = async (req, res) => {
             return res.status(500).json({ message: "Authentication service misconfigured" });
         }
 
-        const user = await User.findOne({ email: normalizedEmail });
-        if (!user) {
+        const user = await findUserByNormalizedEmail(normalizedEmail);
+        if (!user || typeof user.password !== "string" || !user.password) {
             return res.status(401).json({ message: "Invalid credentials" });
         }
 
@@ -92,6 +131,12 @@ exports.login = async (req, res) => {
             }
         });
     } catch (err) {
+        if (isDatabaseConnectivityError(err)) {
+            console.error("Login database error:", err.message);
+            return res.status(503).json({
+                message: "Database temporarily unavailable. Please ensure MongoDB is running and try again."
+            });
+        }
         console.error("Login error:", err.message);
         return res.status(500).json({ message: "Login failed" });
     }
