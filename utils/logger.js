@@ -1,4 +1,4 @@
-const SENSITIVE_KEY_PATTERN = /^(password|token|jwt|secret|apikey|api_key|authorization|cookie|resumeText|rawText|aiFeedback)$/i;
+const SENSITIVE_KEY_PATTERN = /^(password|token|jwt|secret|apikey|api_key|authorization|cookie|resumeText|rawText|aiFeedback|sanitizedPrompt|sanitizedDocument|sanitizedExperienceHighlights|sanitizedProjectHighlights|promptMessages|fullPrompt)$/i;
 
 function redactValue(key, value, depth = 0) {
     if (depth > 4) return "[MAX_DEPTH]";

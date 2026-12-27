@@ -1,38 +1,61 @@
 const mongoose = require("mongoose");
 const JobRole = require("../models/JobRole");
 const { normalizeTitleForGrouping } = require("../utils/jobRoleNormalizer");
+const { evaluateRequirementAudit } = require("../utils/skillResolver");
 
-function getCatalogueTier(role) {
-    if (role.canReliablyEvaluate === false) return 2;
-    const count = Number(role.verifiableSkillCount) || 0;
-    return count >= 4 ? 0 : 1;
+function deriveCatalogueRoleMeta(role) {
+    const reqSkills = Array.isArray(role.requiredSkills) ? role.requiredSkills : [];
+    const audit = evaluateRequirementAudit(reqSkills);
+    const hasRequirements = reqSkills.length > 0;
+
+    // Re-evaluate against active taxonomy so catalogue availability stays honest even before a DB re-sync
+    const evaluable = hasRequirements ? audit.canReliablyEvaluate : role.canReliablyEvaluate !== false;
+    const concreteSkills = hasRequirements ? audit.verifiableSkills : [];
+    const genericItems = hasRequirements
+        ? audit.unverifiableRequirements
+        : (Array.isArray(role.unverifiableRequirements) ? role.unverifiableRequirements : []);
+
+    const verifiableCount = concreteSkills.length;
+    const extractableCount = audit.extractableSkills.length;
+    const unverifiableCount = genericItems.length;
+
+    let dataStatus = "Benchmark unavailable";
+    let dataAvailabilityDetail = "Insufficient concrete technical requirements to calculate a reliable skill match.";
+
+    if (evaluable && extractableCount > 0) {
+        if (unverifiableCount > 0) {
+            dataStatus = "Partial role data";
+            dataAvailabilityDetail = `${verifiableCount} matchable skill(s); ${unverifiableCount} broad trait(s) excluded from skill ratio.`;
+        } else {
+            dataStatus = "Skills available";
+            dataAvailabilityDetail = `${verifiableCount} concrete skill requirement(s) available for role matching.`;
+        }
+    }
+
+    return {
+        _id: role._id,
+        roleKey: role.roleKey,
+        title: role.displayTitle || role.title,
+        displayTitle: role.displayTitle || role.title,
+        sourceRows: role.sourceRows || [],
+        skillCount: reqSkills.length,
+        verifiableSkillCount: evaluable ? verifiableCount : 0,
+        extractableSkillCount: extractableCount,
+        unverifiableCount,
+        previewSkills: (concreteSkills.length > 0 ? concreteSkills : reqSkills).slice(0, 5),
+        needsDataReview: Boolean(audit.needsDataReview || role.needsDataReview),
+        canReliablyEvaluate: evaluable,
+        dataStatus,
+        dataAvailabilityDetail,
+        hasRichRequirements: evaluable && extractableCount >= 4,
+        benchmarkUnavailable: !evaluable
+    };
 }
 
 function formatAndSortCatalogueRoles(roles = []) {
     return roles
-        .map((r) => {
-            const verifiableCount = Number(r.verifiableSkillCount) || 0;
-            const evaluable = r.canReliablyEvaluate !== false;
-            return {
-                _id: r._id,
-                roleKey: r.roleKey,
-                title: r.displayTitle || r.title,
-                displayTitle: r.displayTitle || r.title,
-                sourceRows: r.sourceRows || [],
-                skillCount: Array.isArray(r.requiredSkills) ? r.requiredSkills.length : 0,
-                verifiableSkillCount: verifiableCount,
-                unverifiableCount: Array.isArray(r.unverifiableRequirements) ? r.unverifiableRequirements.length : 0,
-                needsDataReview: Boolean(r.needsDataReview),
-                canReliablyEvaluate: evaluable,
-                hasRichRequirements: evaluable && verifiableCount >= 4,
-                liveMarketFallbackEligible: !evaluable
-            };
-        })
-        .sort((a, b) => {
-            const tierDiff = getCatalogueTier(a) - getCatalogueTier(b);
-            if (tierDiff !== 0) return tierDiff;
-            return a.displayTitle.localeCompare(b.displayTitle);
-        });
+        .map(deriveCatalogueRoleMeta)
+        .sort((a, b) => a.displayTitle.localeCompare(b.displayTitle));
 }
 
 async function listRolesForCatalogue() {
@@ -87,6 +110,7 @@ async function resolveTargetRole({ roleId, roleKey, role }) {
 module.exports = {
     listRolesForCatalogue,
     formatAndSortCatalogueRoles,
+    deriveCatalogueRoleMeta,
     findByKey,
     resolveTargetRole
 };

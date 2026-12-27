@@ -19,7 +19,6 @@ jobs:
     env:
       NODE_ENV: test
       JWT_SECRET: ci-only-ephemeral-test-jwt-secret-key
-      GROQ_MODEL: openai/gpt-oss-120b
       TEST_MONGO_BASE_URI: mongodb://127.0.0.1:27017
 
     steps:

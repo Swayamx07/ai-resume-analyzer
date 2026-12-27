@@ -133,7 +133,7 @@ function calculateScore(resumeSkills = [], roleData = {}) {
             unverifiableRequirements,
             needsDataReview: audit.needsDataReview,
             canReliablyEvaluate: true,
-            formulaExplanation: `0 of ${verifiableRequired.length} verifiable required skill(s) matched = 0%${unverifiableRequirements.length > 0 ? ` (${unverifiableRequirements.length} unverifiable excluded)` : ""}.`
+            formulaExplanation: `0 of ${verifiableRequired.length} concrete required skill(s) matched = 0%${unverifiableRequirements.length > 0 ? ` (${unverifiableRequirements.length} broad requirement(s) excluded)` : ""}.`
         };
     }
 
@@ -173,15 +173,15 @@ function calculateScore(resumeSkills = [], roleData = {}) {
 
     const matchScore = Math.min(100, Math.max(0, Math.round(score)));
     const scoreDisplay = evaluationStatus === "PARTIAL_EVALUATION"
-        ? `${matchScore}% (Verified skills only)`
+        ? `${matchScore}% (Concrete skills only)`
         : `${matchScore}%`;
     const optionalClause = optional.length > 0
         ? `; ${matchedOptional.length}/${optional.length} preferred skill(s) weighted`
         : "";
     const excludedClause = unverifiableRequirements.length > 0
-        ? `; ${unverifiableRequirements.length} unverifiable requirement(s) excluded`
+        ? `; ${unverifiableRequirements.length} broad requirement(s) excluded`
         : "";
-    const formulaExplanation = `${matchedVerifiable.length} of ${verifiableRequired.length} verifiable required skill(s) matched (${matchScore}%${optionalClause}${excludedClause}).`;
+    const formulaExplanation = `${matchedVerifiable.length} of ${verifiableRequired.length} concrete required skill(s) matched (${matchScore}%${optionalClause}${excludedClause}).`;
 
     return {
         matchScore,

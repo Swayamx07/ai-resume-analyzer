@@ -15,29 +15,29 @@ const dateFormatter = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
-function StatusChip({ status, reviewOnly }) {
+function StatusChip({ status, reviewOnly, mode }) {
   if (reviewOnly || status === "NEEDS_REVIEW") {
     return (
       <span className="inline-flex items-center rounded-full bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-0.5 text-[11px] font-semibold text-[#B91C1C]">
-        Needs review
+        {mode === "live_market" ? "No live data" : "Benchmark unavailable"}
       </span>
     );
   }
   if (status === "PARTIAL_EVALUATION") {
     return (
       <span className="inline-flex items-center rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E]">
-        Verified only
+        Partial role data
       </span>
     );
   }
   return (
     <span className="inline-flex items-center rounded-full bg-[#DCFCE7] border border-[#BBF7D0] px-2.5 py-0.5 text-[11px] font-semibold text-[#166534]">
-      Verified
+      {mode === "general_audit" ? "Quality audit" : "Skills available"}
     </span>
   );
 }
 
-export default function ResumeHistoryTable({ resumes = [], onInspect }) {
+export default function ResumeHistoryTable({ resumes = [], totalCount, onInspect }) {
   const [downloadingId, setDownloadingId] = useState(null);
   const [downloadError, setDownloadError] = useState("");
 
@@ -85,7 +85,7 @@ export default function ResumeHistoryTable({ resumes = [], onInspect }) {
             Saved Snapshots
           </p>
           <h2 className="text-xl font-bold tracking-tight text-[#1D1D1F]">
-            Saved Resume Analyses ({resumes.length})
+            Saved Resume Analyses ({typeof totalCount === "number" ? totalCount : resumes.length})
           </h2>
           <p className="text-xs text-[#5C5C62] mt-0.5">
             Every saved evaluation preserves the exact score and coaching captured at the time you ran it.
@@ -146,7 +146,7 @@ export default function ResumeHistoryTable({ resumes = [], onInspect }) {
                   </td>
 
                   <td className="py-4 px-4">
-                    <StatusChip status={r.evaluationStatus} reviewOnly={isReviewOnly} />
+                    <StatusChip status={r.evaluationStatus} reviewOnly={isReviewOnly} mode={r.analysisMode} />
                   </td>
 
                   <td className="py-4 px-4 text-right font-mono font-bold tabular-nums text-[#1D1D1F]">

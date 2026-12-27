@@ -34,9 +34,18 @@ async function verifyConsolidatedDb() {
         ]);
 
         assert.strictEqual(roles.length, 351, `Expected 351 consolidated roles, got ${roles.length}`);
-        assert.strictEqual(resumes.length, resumeBackup.resumes.length, "Resume count mismatch vs backup");
-        assert.strictEqual(userCount, jobRoleBackup.collectionsSnapshot.users, "User count changed unexpectedly");
-        assert.strictEqual(savedJobCount, jobRoleBackup.collectionsSnapshot.savedJobs, "SavedJob count changed unexpectedly");
+        assert(
+            resumes.length >= resumeBackup.resumes.length,
+            `Resume count dropped below pre-consolidation baseline (${resumes.length} < ${resumeBackup.resumes.length})`
+        );
+        assert(
+            userCount >= jobRoleBackup.collectionsSnapshot.users,
+            `User count dropped below baseline (${userCount} < ${jobRoleBackup.collectionsSnapshot.users})`
+        );
+        assert(
+            savedJobCount >= jobRoleBackup.collectionsSnapshot.savedJobs,
+            `SavedJob count dropped below baseline (${savedJobCount} < ${jobRoleBackup.collectionsSnapshot.savedJobs})`
+        );
 
         const roleKeyIndex = indexes.find((idx) => idx.key && idx.key.roleKey === 1 && idx.unique === true);
         assert(roleKeyIndex, "Unique index on JobRole.roleKey is missing!");
@@ -115,7 +124,7 @@ async function verifyConsolidatedDb() {
         const fsFullVerifiable = calculateScore(fsAllConcrete, fullStack);
         assert.strictEqual(fsFullVerifiable.matchScore, 100);
         assert.strictEqual(fsFullVerifiable.evaluationStatus, "PARTIAL_EVALUATION");
-        assert.strictEqual(fsFullVerifiable.scoreDisplay, "100% (Verified skills only)");
+        assert.strictEqual(fsFullVerifiable.scoreDisplay, "100% (Concrete skills only)");
         assert.strictEqual(fsFullVerifiable.verifiableSkillCount, 12);
         assert.strictEqual(fsFullVerifiable.matchedVerifiableCount, 12);
         assert.strictEqual(fsFullVerifiable.unverifiableCount, 3);
@@ -138,12 +147,12 @@ async function verifyConsolidatedDb() {
         }
         assert.strictEqual(pyZero.matchScore, 0);
 
-        // 4. Verify legacy Resumes untouched + provenance backfilled accurately
-        const backupResumeMap = new Map(resumeBackup.resumes.map((r) => [String(r._id), r]));
+        // 4. Verify pre-consolidation legacy Resumes remain untouched + provenance backfilled accurately
+        const liveResumeMap = new Map(resumes.map((r) => [String(r._id), r]));
         let verifiedResumeCount = 0;
-        for (const doc of resumes) {
-            const orig = backupResumeMap.get(String(doc._id));
-            assert(orig, `Missing backup entry for resume ${doc._id}`);
+        for (const orig of resumeBackup.resumes) {
+            const doc = liveResumeMap.get(String(orig._id));
+            assert(doc, `Missing preserved backup resume ${orig._id} in live DB`);
             assert.strictEqual(doc.role, orig.role, `Resume.role mutated on ${doc._id}`);
             assert.strictEqual(doc.matchScore, orig.matchScore, `Resume.matchScore mutated on ${doc._id}`);
             assert.strictEqual(

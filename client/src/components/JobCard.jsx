@@ -2,20 +2,40 @@ import { useState } from "react";
 import API from "../api";
 import { Bookmark, Check, ExternalLink, Loader2, MapPin } from "lucide-react";
 
+function getSafeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 export default function JobCard({ job, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(Boolean(job?.saved));
   const [error, setError] = useState("");
 
+  const safeHref = getSafeExternalUrl(job?.link);
+
   const handleSave = async () => {
-    if (!job?.link) {
-      setError("No valid job link available to bookmark.");
+    if (!safeHref) {
+      setError("No valid HTTP/HTTPS job link available to bookmark.");
       return;
     }
     setError("");
     setSaving(true);
     try {
-      await API.post("/saved-jobs", job);
+      await API.post("/saved-jobs", {
+        title: job.title,
+        company: job.company,
+        location: job.location,
+        link: safeHref,
+      });
       setSaved(true);
       if (typeof onSaved === "function") onSaved(job);
     } catch (err) {
@@ -28,9 +48,16 @@ export default function JobCard({ job, onSaved }) {
   return (
     <article className="flex flex-col justify-between rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-6 hover:-translate-y-0.5 transition-transform">
       <div>
-        <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708] truncate">
-          {job.company || "Company"}
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#B54708] truncate">
+            {job.company || "Company"}
+          </p>
+          {job.source && (
+            <span className="shrink-0 rounded-md bg-[#F5F5F2] border border-black/8 px-2 py-0.5 text-[10px] font-semibold text-[#5C5C62]">
+              {job.source}
+            </span>
+          )}
+        </div>
         <h3 className="mt-1 text-lg font-bold tracking-tight text-[#1D1D1F] leading-snug break-words">
           {job.title}
         </h3>
@@ -50,8 +77,8 @@ export default function JobCard({ job, onSaved }) {
         <button
           type="button"
           onClick={handleSave}
-          disabled={saving || saved}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312] ${
+          disabled={saving || saved || !safeHref}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312] disabled:opacity-60 ${
             saved
               ? "bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0]"
               : "bg-[#F5F5F2] hover:bg-[#E7E7E2] text-[#1D1D1F] border border-black/8"
@@ -75,9 +102,9 @@ export default function JobCard({ job, onSaved }) {
           )}
         </button>
 
-        {job.link && (
+        {safeHref && (
           <a
-            href={job.link}
+            href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#131312] hover:bg-[#272724] text-[#F5F5F0] px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312]"

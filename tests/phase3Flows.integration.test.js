@@ -215,7 +215,7 @@ test("P3-01, P3-02, P3-03, P3-05, P3-06, P3-07: JD analysis, PDF report download
     const recs = await recsFiltered.json();
     assert.strictEqual(recs.length, 1);
     assert.strictEqual(recs[0].roleKey, "full-stack-developer");
-    assert(recs[0].matchReason.includes("Matched 5/5 verified skills"));
+    assert(recs[0].matchReason.includes("Matched 5/5 concrete role skills"));
 
     // 7. General Resume Audit (No JD & No Role) returns deterministic 0-100 score + PDF report
     const generalForm = new FormData();

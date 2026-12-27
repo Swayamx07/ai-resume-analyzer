@@ -1,0 +1,287 @@
+import {
+  AlertTriangle,
+  Bot,
+  Briefcase,
+  CheckCircle2,
+  FolderGit2,
+  Info,
+  Lightbulb,
+  Loader2,
+  Lock,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  Target,
+} from "lucide-react";
+
+function BulletListCard({ title, icon: IconComponent, items, tone = "slate", emptyText }) {
+  const list = Array.isArray(items) ? items : [];
+  const badgeClasses = {
+    emerald: "bg-[#DCFCE7] border-[#BBF7D0] text-[#166534]",
+    rose: "bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]",
+    amber: "bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]",
+    sky: "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]",
+    slate: "bg-[#F5F5F2] border-black/10 text-[#1D1D1F]",
+  };
+
+  return (
+    <div className="rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-6 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {IconComponent && <IconComponent className="w-4 h-4 text-[#B54708]" aria-hidden="true" />}
+          <h3 className="text-sm font-bold text-[#1D1D1F]">{title}</h3>
+        </div>
+        <span className="text-xs font-mono text-[#5C5C62] tabular-nums">{list.length}</span>
+      </div>
+      {list.length === 0 ? (
+        <p className="text-xs text-[#75756E]">{emptyText || "None highlighted."}</p>
+      ) : (
+        <ul className="space-y-2 text-xs sm:text-sm text-[#1D1D1F] leading-relaxed">
+          {list.map((entry, idx) => (
+            <li
+              key={`${idx}-${entry.slice(0, 24)}`}
+              className={`rounded-xl border px-3 py-2 ${badgeClasses[tone] || badgeClasses.slate}`}
+            >
+              {entry}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export default function CoachingFeedbackSection({
+  result,
+  onRefreshCoaching,
+  refreshingCoaching = false,
+}) {
+  if (!result) return null;
+
+  const feedback = result.aiFeedback || null;
+  const hasFeedback = Boolean(feedback && feedback.summary);
+  const status = result.aiProcessingStatus || (feedback?.generatedBy === "groq_llm" ? "groq_success" : "local_only_no_consent");
+  const isGroq = status === "groq_success" && result.aiProvider === "groq";
+  const isFallback =
+    status === "local_fallback_error" ||
+    status === "local_fallback_unconfigured" ||
+    status === "local_fallback_sanitization_blocked";
+  const isNoConsentLocal = status === "local_only_no_consent";
+  const validationFlags = Array.isArray(feedback?.validationFlags) ? feedback.validationFlags : [];
+  const generatedTimeLabel = result.aiGeneratedAt
+    ? new Date(result.aiGeneratedAt).toLocaleString()
+    : null;
+
+  return (
+    <section aria-label="Personalized Career Coaching" className="space-y-5">
+      {/* Header & Source Status Banner */}
+      <div className="rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#B54708]">
+                {isGroq ? (
+                  <Bot className="w-4 h-4 text-[#15803D]" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="w-4 h-4 text-[#EB3E2D]" aria-hidden="true" />
+                )}
+                Coaching & Guidance
+              </span>
+
+              {isGroq ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] border border-[#BBF7D0] px-2.5 py-0.5 text-[11px] font-semibold text-[#166534]">
+                  <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                  Groq AI Coaching · {result.aiModel || "Configured Model"}
+                </span>
+              ) : isFallback ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E]">
+                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                  Local Fallback Coaching (Groq Unavailable)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F2] border border-black/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#1D1D1F]">
+                  <Lock className="w-3 h-3 text-[#15803D]" aria-hidden="true" />
+                  Deterministic Local Coaching (Consent Not Granted)
+                </span>
+              )}
+
+              {generatedTimeLabel && (
+                <span className="text-[11px] text-[#5C5C62] tabular-nums">
+                  Generated {generatedTimeLabel}
+                </span>
+              )}
+            </div>
+
+            <p className="text-xs text-[#5C5C62] max-w-3xl leading-relaxed">
+              {isGroq
+                ? "Qualitative recommendations generated by Groq from redacted resume context (names, emails, phones, addresses, URLs, and employer names removed; deterministic ATS scores remain completely separate and unaltered). Not independently verified facts."
+                : isNoConsentLocal
+                  ? "Generated locally without sending any data to external AI. Your deterministic ATS scores remain identical regardless of coaching mode."
+                  : "Groq AI could not complete this request; displaying deterministic local coaching cleanly without affecting your ATS scores."}
+            </p>
+          </div>
+
+          {result._id && typeof onRefreshCoaching === "function" && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isNoConsentLocal ? (
+                <button
+                  type="button"
+                  onClick={() => onRefreshCoaching({ aiConsent: true, useGroq: true })}
+                  disabled={refreshingCoaching}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#131312] hover:bg-[#272724] disabled:opacity-60 text-[#F5F5F0] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312]"
+                >
+                  {refreshingCoaching ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      Requesting Groq…
+                    </>
+                  ) : (
+                    <>
+                      <Bot className="w-3.5 h-3.5 text-[#77D896]" aria-hidden="true" />
+                      Consent &amp; Generate with Groq AI
+                    </>
+                  )}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onRefreshCoaching({ aiConsent: true, useGroq: true })}
+                    disabled={refreshingCoaching}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#131312] hover:bg-[#272724] disabled:opacity-60 text-[#F5F5F0] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#131312]"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#77D896] ${refreshingCoaching ? "animate-spin" : ""}`} aria-hidden="true" />
+                    {refreshingCoaching ? "Regenerating AI…" : "Retry Groq AI Feedback"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRefreshCoaching({ aiConsent: false, useGroq: false })}
+                    disabled={refreshingCoaching}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#F5F5F2] hover:bg-[#E7E7E2] disabled:opacity-60 border border-black/10 text-xs font-semibold text-[#1D1D1F] transition-colors"
+                  >
+                    Use Local Only
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {(isFallback || result.aiError?.message) && (
+          <div
+            role="status"
+            className="rounded-xl border border-[#FDE68A] bg-[#FEF3C7] px-4 py-3 text-xs text-[#92400E] flex items-start gap-2.5"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">
+                {result.aiError?.message || result.aiStatusDetail || "Groq AI was temporarily unavailable; local fallback coaching active."}
+              </p>
+              <p className="opacity-90">
+                Retrying regenerates coaching in-place on this analysis record without re-uploading your PDF or changing deterministic ATS scores.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {validationFlags.length > 0 && (
+          <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-xs text-[#1D4ED8] space-y-1">
+            <p className="font-bold flex items-center gap-1.5">
+              <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Backend Anti-Hallucination &amp; Guardrail Notice
+            </p>
+            <ul className="list-disc list-inside space-y-0.5">
+              {validationFlags.map((flag, i) => (
+                <li key={`${i}-${flag}`}>{flag}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      {refreshingCoaching && (
+        <div
+          role="status"
+          className="rounded-2xl bg-white border border-black/[0.06] p-5 flex items-center gap-3 text-sm text-[#1D1D1F]"
+        >
+          <Loader2 className="w-4 h-4 animate-spin text-[#15803D]" aria-hidden="true" />
+          <span>Regenerating qualitative coaching in-place using sanitized analysis context…</span>
+        </div>
+      )}
+
+      {!hasFeedback ? (
+        <div className="rounded-2xl border border-[#FDE68A] bg-[#FEF3C7] p-6 text-sm text-[#92400E]">
+          No saved coaching summary found for this record. Use the button above to generate coaching without altering historical ATS scores.
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* A. Overall Assessment & H. Career Advice */}
+          <div className="grid md:grid-cols-2 gap-5">
+            <div className="rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-6 space-y-2">
+              <h3 className="text-sm font-bold text-[#1D1D1F]">Overall Assessment</h3>
+              <p className="text-sm text-[#5C5C62] leading-relaxed">{feedback.summary}</p>
+            </div>
+            <div className="rounded-[24px] bg-white border border-black/[0.06] bento-shadow p-6 space-y-2">
+              <h3 className="text-sm font-bold text-[#1D1D1F]">Career Guidance</h3>
+              <p className="text-sm text-[#5C5C62] leading-relaxed">{feedback.careerAdvice}</p>
+            </div>
+          </div>
+
+          {/* B. Strengths & C. Weaknesses */}
+          <div className="grid md:grid-cols-2 gap-5">
+            <BulletListCard
+              title="Technical Strengths"
+              icon={CheckCircle2}
+              items={feedback.strengths}
+              tone="emerald"
+              emptyText="No strengths recorded."
+            />
+            <BulletListCard
+              title="Weaknesses & Evidence Gaps"
+              icon={AlertTriangle}
+              items={feedback.weaknesses}
+              tone="rose"
+              emptyText="No major structural weaknesses flagged."
+            />
+          </div>
+
+          {/* D. Project Improvements & E. Experience Improvements */}
+          <div className="grid md:grid-cols-2 gap-5">
+            <BulletListCard
+              title="Project Improvements"
+              icon={FolderGit2}
+              items={feedback.projectImprovements}
+              tone="sky"
+              emptyText="No project-specific coaching items recorded."
+            />
+            <BulletListCard
+              title="Experience Communication Improvements"
+              icon={Briefcase}
+              items={feedback.experienceImprovements}
+              tone="slate"
+              emptyText="No experience presentation changes flagged."
+            />
+          </div>
+
+          {/* F. ATS Improvements & G. Actionable Recommendations */}
+          <div className="grid md:grid-cols-2 gap-5">
+            <BulletListCard
+              title="ATS Keyword & Qualification Improvements"
+              icon={Target}
+              items={feedback.atsImprovements}
+              tone="amber"
+              emptyText="No additional ATS keyword alignment notes."
+            />
+            <BulletListCard
+              title="Prioritized Actionable Recommendations"
+              icon={Lightbulb}
+              items={feedback.suggestions}
+              tone="slate"
+              emptyText="No action items recorded."
+            />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

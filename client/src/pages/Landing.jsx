@@ -19,7 +19,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import HeroBackground from "../components/HeroBackground";
-import { BrandMark } from "../components/DashboardLayout";
+import BrandMark from "../components/BrandMark";
 import { BlurReveal, HeroBlurMount } from "../components/MotionReveal";
 import { hasValidSession } from "../utils/authSession";
 import { motion, useScroll, useTransform } from "framer-motion";
@@ -162,7 +162,7 @@ function AtsSectionStickers() {
             <span className="h-2 w-2 rounded-full bg-[#15803D]" />
           </div>
           <p className="text-xs font-semibold text-[#1D1D1F]">3 Shipped Systems</p>
-          <p className="text-[10px] text-[#5C5C62] mt-0.5">Stack verified in context</p>
+          <p className="text-[10px] text-[#5C5C62] mt-0.5">Evidence-backed in context</p>
         </MotionDiv>
       </HeroBlurMount>
 
@@ -178,7 +178,7 @@ function AtsSectionStickers() {
               Education
             </span>
             <span className="rounded-full bg-[#FEF3C7] text-[#92400E] px-2 py-0.5 text-[9px] font-semibold">
-              Verified
+              Privacy-First
             </span>
           </div>
           <div className="space-y-1">
@@ -240,10 +240,10 @@ const SHOWCASE_CARDS = [
   },
   {
     id: "market",
-    eyebrow: "Real Demand",
+    eyebrow: "External Postings",
     title: "Live Market & Roles",
     description:
-      "Benchmark your skills against hundreds of curated roles and live hiring market demand.",
+      "Compare against curated role profiles or retrieve current market job postings when available.",
     to: "/analyze",
     preview: (
       <div className="w-full max-w-[210px] rounded-2xl border border-black/8 bg-[#F9F9F7] p-3.5 shadow-sm space-y-2.5">
@@ -306,23 +306,23 @@ const SHOWCASE_CARDS = [
 const HOW_IT_WORKS = [
   {
     step: "01",
-    title: "Upload your resume safely",
+    title: "Extract & delete PDFs locally",
     description:
-      "Drop a PDF file up to 5 MB. Strict signature checks extract clean text without exposing uploaded documents publicly.",
+      "Drop a PDF up to 5 MB. Text is extracted locally in transient memory, raw files are deleted immediately, and direct identifiers stay off third-party AI.",
     icon: ShieldCheck,
   },
   {
     step: "02",
-    title: "Accurate skill scoring runs first",
+    title: "Transparent multi-factor scoring runs locally",
     description:
-      "Every required skill is verified cleanly against real role expectations—giving you a transparent score instead of vague guesses.",
+      "Role match, resume quality, evidence strength, and career readiness are scored separately using deterministic rules—never guessed by an LLM.",
     icon: BarChart3,
   },
   {
     step: "03",
-    title: "Receive AI coaching & matching roles",
+    title: "Opt-in Groq coaching or local fallback",
     description:
-      "Smart career coaching explains missing requirements, suggests stronger bullet points, and highlights realistic job opportunities.",
+      "Grant consent for personalized Groq AI coaching using scrubbed, identifier-free summaries, or decline for deterministic local coaching anytime.",
     icon: Sparkles,
   },
 ];
@@ -510,7 +510,7 @@ export default function Landing() {
 
               <div className="relative z-10 mt-6 flex items-end justify-between">
                 <div className="grid grid-cols-2 gap-2.5" aria-hidden="true">
-                  {["92%", "ATS", "PDF", "AI"].map((mark) => (
+                  {["92%", "ATS", "PDF", "S2"].map((mark) => (
                     <div
                       key={mark}
                       className="w-14 h-14 rounded-full bg-white text-[#1D1D1F]/85 font-mono text-xs font-bold flex items-center justify-center shadow-inner border border-black/5"
@@ -610,26 +610,26 @@ export default function Landing() {
             <div className="h-full rounded-[28px] bg-[#FEF2F2]/75 border border-[#FECACA] bento-shadow p-8 sm:p-10 flex flex-col justify-between">
               <div>
                 <p className="text-xs font-bold uppercase tracking-widest text-[#EB3E2D] mb-3">
-                  Honest Evaluation Promise
+                  Privacy-First Scoring Promise
                 </p>
                 <h2 className="font-editorial text-3xl sm:text-4xl font-normal tracking-tight leading-tight text-[#1D1D1F]">
-                  AI explains your resume. It never invents your score.
+                  Privacy-first scoring. Optional AI coaching with consent.
                 </h2>
                 <p className="mt-4 text-sm text-[#5C5C62] leading-relaxed">
-                  Every score separates verifiable technical skills from broad soft skills, and your saved history stays intact whenever you revisit past drafts.
+                  Original PDFs and raw text are never saved in MongoDB. Deterministic ATS scoring always runs locally, and Groq AI coaching only processes scrubbed, identifier-free summaries when you explicitly opt in.
                 </p>
               </div>
               <div className="mt-8 pt-6 border-t border-black/[0.08] flex flex-wrap gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DCFCE7] border border-[#BBF7D0] px-3 py-1 text-xs font-semibold text-[#166534]">
                   <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  Verified Match
+                  Evidence-Backed
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-3 py-1 text-xs font-semibold text-[#92400E]">
                   <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                  Partial Evaluation
+                  Partial Role Data
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-black/10 px-3 py-1 text-xs font-semibold text-[#1D1D1F]">
-                  Review Needed Status
+                  Benchmark Unavailable
                 </span>
               </div>
             </div>
@@ -648,10 +648,10 @@ export default function Landing() {
                 </div>
                 <div>
                   <h3 className="text-base font-semibold text-[#1D1D1F] mb-1.5">
-                    Always-On Score Breakdown
+                    Zero Raw Resume Retention
                   </h3>
                   <p className="text-sm text-[#5C5C62] leading-relaxed">
-                    Even during heavy AI demand, your full ATS skill breakdown and readiness diagnostics still complete without delay.
+                    Uploaded PDFs are deleted right after text extraction, and only derived scores and skills stay in your history.
                   </p>
                 </div>
                 <div>

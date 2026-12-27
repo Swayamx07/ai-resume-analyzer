@@ -43,7 +43,7 @@ Preferred:
         optionalSkills: parsed.preferredSkills
     });
     assert.strictEqual(score.evaluationStatus, "PARTIAL_EVALUATION");
-    assert(score.formulaExplanation.includes("verifiable required skill"));
+    assert(score.formulaExplanation.includes("concrete required skill"));
     assert.deepStrictEqual(score.matchedOptionalSkills, ["Kubernetes"]);
     assert.deepStrictEqual(score.missingOptionalSkills, ["Redis"]);
 

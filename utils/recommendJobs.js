@@ -36,7 +36,6 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
         const requiredFilterSkill = typeof filters.skill === "string" ? filters.skill.trim().toLowerCase() : "";
         const evalStatusFilter = typeof filters.evaluationStatus === "string" ? filters.evaluationStatus.trim().toUpperCase() : "";
         const expFilter = typeof filters.experience === "string" ? filters.experience.trim().toLowerCase() : "";
-        const locFilter = typeof filters.location === "string" ? filters.location.trim().toLowerCase() : "";
         const minScore = typeof filters.minScore === "number" && Number.isFinite(filters.minScore)
             ? Math.max(0, filters.minScore)
             : 1;
@@ -50,10 +49,6 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                 if (expFilter) {
                     const levelText = `${role.level || ""} ${title} ${role.description || ""}`.toLowerCase();
                     if (!levelText.includes(expFilter)) return null;
-                }
-                if (locFilter) {
-                    const locText = `${role.location || ""} ${role.description || ""}`.toLowerCase();
-                    if (!locText.includes(locFilter)) return null;
                 }
 
                 const s2 = calculateScore(detectedSkills, role);
@@ -80,8 +75,10 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                 }
 
                 const matchReason = s2.unverifiableCount > 0
-                    ? `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} verified skills (${s2.matchScore}%); ${s2.unverifiableCount} generic item(s) excluded.`
-                    : `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} verified skills (${s2.matchScore}%).`;
+                    ? `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} concrete role skills (${s2.matchScore}%); ${s2.unverifiableCount} broad item(s) excluded.`
+                    : `Matched ${s2.matchedVerifiableCount}/${s2.verifiableSkillCount} concrete role skills (${s2.matchScore}%).`;
+
+                const dataStatus = s2.unverifiableCount > 0 ? "Partial role data" : "Skills available";
 
                 const confidenceAdjustedScore =
                     s2.matchScore * (0.65 + 0.35 * Math.min(1, (s2.verifiableSkillCount || 0) / 8));
@@ -101,6 +98,7 @@ async function recommendJobs(detectedSkills = [], limit = 6, options = {}) {
                     matchedVerifiableCount: s2.matchedVerifiableCount,
                     unverifiableCount: s2.unverifiableCount,
                     needsDataReview: s2.needsDataReview,
+                    dataStatus,
                     matchReason,
                     matchedSkills: s2.matchedSkills,
                     missingSkills: s2.missingSkills,

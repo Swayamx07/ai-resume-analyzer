@@ -43,9 +43,22 @@ async function findLatestSkillsByUserId(userId) {
     return latest && Array.isArray(latest.detectedSkills) ? latest.detectedSkills : [];
 }
 
+async function updateCoachingForUser(resumeId, userId, updatePayload) {
+    const setFields = updatePayload && typeof updatePayload === "object" && "aiFeedback" in updatePayload
+        ? updatePayload
+        : { aiFeedback: updatePayload };
+
+    return Resume.findOneAndUpdate(
+        { _id: resumeId, user: userId },
+        { $set: setFields },
+        { returnDocument: "after" }
+    ).lean();
+}
+
 module.exports = {
     createAnalysisRecord,
     findByUserId,
     findByIdForUser,
-    findLatestSkillsByUserId
+    findLatestSkillsByUserId,
+    updateCoachingForUser
 };

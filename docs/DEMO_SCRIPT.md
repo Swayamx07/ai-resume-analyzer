@@ -1,50 +1,34 @@
-# Live Demonstration Script — AI Resume Analyzer
+# Live Demonstration Script — Privacy-First & Consent-Gated Groq ATS Resume Analyzer
 
-> **Privacy & Data Rule:** Always run demonstrations using a disposable test account (`demo-candidate@example.com`) and synthetic PDF resumes (such as `synthetic-fullstack-resume.pdf`). Never expose real personal resumes, `.env` secrets, or Groq API keys during screen recording.
+> **Privacy Rule:** Use a synthetic account (`demo-candidate@example.com`) and synthetic resumes. Original PDFs and raw text are never persisted in MongoDB. Groq coaching runs strictly with explicit user consent on scrubbed, identifier-free summaries.
 
 ---
 
 ## Target Duration: 4–5 Minutes
 
-### Scene 1 — Registration & Authentication (0:00 – 0:30)
-1. Open the app at `/register` (`client/src/pages/Register.jsx`) and register a synthetic account (`Demo Candidate`, `demo-candidate@example.com`, 12+ character password).
-2. Log in at `/login` (`client/src/pages/Login.jsx`) and note the dashboard KPIs at `/`: empty state shows `0` resumes, `—` verified score, and clean empty-state prompts rather than placeholder fake metrics.
+### Scene 1 — Registration & Clean Dashboard (0:00 – 0:30)
+1. Register at `/register` (`client/src/pages/Register.jsx`) and sign in at `/login`.
+2. Show the clean workspace overview at `/dashboard` (Light Porcelain Studio theme with lazy-loaded views).
 
-### Scene 2 — Consolidated Role Catalogue & Option S2 Provenance (0:30 – 1:15)
-1. Navigate to `/analyze` (`client/src/pages/Analyze.jsx`).
-2. Highlight the searchable consolidated catalogue (`351` unique roles derived from `493` CSV rows in `IT_Job_Roles_Skills.csv`).
-3. Search for **`Full Stack Developer`** (note badge: `12 verified skills`) vs **`Back End Developer`** (note badge: `Needs review` — demonstrating transparent flagging where CSV data lacks concrete keywords rather than inventing requirements).
+### Scene 2 — Role Catalogue, Consent Control & Data Availability (0:30 – 1:15)
+1. Open `/analyze` (`client/src/pages/Analyze.jsx`) highlighting the **Consent Required for Groq AI** disclosure checkbox:
+   - Point out that leaving it unchecked runs deterministic scores + local coaching with zero third-party AI requests.
+   - Check consent when demonstrating Groq's 8-category personalized coaching, explaining what direct identifiers are stripped cleanly before outbound requests.
+2. Search the alphabetically sorted `351`-role catalog (`Full Stack Developer` vs `Back End Developer` showing `Benchmark unavailable`).
 
-### Scene 3 — PDF Upload, Explainable ATS Breakdown & AI Feedback (1:15 – 2:30)
-1. Upload a synthetic Full Stack Developer resume PDF (`<= 5 MB`, `<= 20 pages`) targeting **Full Stack Developer**.
-2. Click **Run ATS & AI Analysis**.
-3. Walk through `<ScoreBreakdownCard>`:
-   - Show the **Partial Evaluation (`Verified Skills Only`)** badge and CSV provenance (`Role key: full-stack-developer`, CSV rows `101, 275`).
-   - Show the explicit Option S2 denominator formula (`matched / verifiable`) and **Unverifiable Generic Requirements** section separated cleanly from technical scoring.
-   - Show matched vs missing concrete skills, resume structure score (`sectionDetails`), and Groq coaching cards (`AI Summary`, `Career Advice`, `AI Highlighted Strengths`, `Actionable Suggestions`).
-4. Click **Download PDF Report** (`GET /api/resumes/:id/report`) and open the downloaded multi-section PDF report.
+### Scene 3 — Separated Scoring, 3-Tier Skills, Groq 8-Category Coaching & Retry (1:15 – 2:45)
+1. Upload a synthetic PDF targeting **Full Stack Developer** with consent enabled.
+2. Walk through `<ScoreBreakdownCard>`:
+   - Show the 4 separated deterministic scores: **Role Match Score**, **Resume Quality Score**, **Evidence Strength**, and **General Career Readiness**.
+   - Show **Skill Evidence Classification**: **Evidence-Backed Skills** vs **Listed-Only Skills** vs **Independently Verified Skills (0 — requires external check)**.
+3. Walk through `<CoachingFeedbackSection>`:
+   - Point out the **`Groq AI Coaching · openai/gpt-oss-20b`** status pill + generation timestamp + explicit disclaimer (or amber fallback banner + **Retry Groq AI Feedback** if simulating unavailable AI).
+   - Walk through **Overall Assessment**, **Technical Strengths**, **Weaknesses**, **Project Improvements**, **Experience Communication**, **ATS Improvements**, **Actionable Recommendations**, and **Career Guidance**.
+4. Click **Use Local Only** or **Retry Groq AI Feedback** (`POST /api/resumes/:id/refresh-coaching`) to show in-place updates with zero duplicate history rows, then **Download PDF Report** (`GET /api/resumes/:id/report`).
 
-### Scene 4 — Custom Job Description Analysis (2:30 – 3:15)
-1. Switch the mode tab on `/analyze` to **Custom Job Description**.
-2. Paste a real engineering vacancy excerpt containing required skills (`Node.js, TypeScript, PostgreSQL, Docker`), preferred skills (`Kubernetes, GraphQL`), experience (`3+ years`), and education (`Bachelor's degree in Computer Science`).
-3. Run analysis and show:
-   - Required vs Optional/Preferred skill separation in `<ScoreBreakdownCard>`.
-   - **Extracted Vacancy Criteria** showing `Experience Requirements`, `Education Requirements`, and `Important Keywords` parsed strictly from the pasted JD without fabricating unmentioned technologies.
+### Scene 4 — General Audit, Live Market Role & Custom JD (2:45 – 3:45)
+1. Switch through **General Audit (No JD)**, **Live Market Role** (`Live market data` vs `No live data`), and **Custom Job Description** (separating Required vs Preferred qualifications cleanly).
 
-### Scene 5 — Filtered Job Recommendations & Saved Jobs (3:15 – 3:50)
-1. Open `/jobs` (`client/src/pages/Jobs.jsx`).
-2. On **Recommended Roles**, filter by `Skill: Node.js` or `Evaluation Status: Complete Evaluation Only` and show the explainable `matchReason` on each role card.
-3. Briefly show **Live Market Search** (if `ADZUNA_ID`/`ADZUNA_KEY` configured) and **Saved Jobs** delete/bookmark management.
-
-### Scene 6 — Immutable History & Version Comparison (3:50 – 4:30)
-1. Open `/history` (`client/src/pages/History.jsx`).
-2. Highlight `Match Score Trend` (filtering out `NEEDS_REVIEW` entries cleanly) and the saved analyses table with **Breakdown** modal inspection and per-row **PDF** export.
-3. Under **Compare Two Analyses**, select an older baseline and a newer target analysis, click **Compare Versions**, and highlight:
-   - `ATS Score Change`, `Newly Acquired Skills`, `Resolved Skill Gaps`, `Remaining Gaps`, and cross-role warning when comparing two distinct job titles.
-   - Explain why historical records remain immutable (`ADR-008`): legacy scores are never silently rewritten when scoring logic improves.
-
-### Scene 7 — Honest Known Limitations Closeout (4:30 – 5:00)
-State clearly during walkthrough Q&A:
-- Free-tier Groq AI latency is bounded by a `25s` timeout (`45s` cap); if Groq throttles (`429`) or times out (`504`), the deterministic ATS score still saves and the UI renders a Retry banner (`P1-06`).
-- Role catalogue quality varies where `IT_Job_Roles_Skills.csv` rows have generic phrases; `155` roles carry `NEEDS_REVIEW` until audited (`docs/ROLE_DATA_AUDIT.md`).
-- API docs are live at `/api/docs` and `/api/docs/openapi.json`; deployment templates are ready (`render.yaml`, `client/vercel.json`) while live public hosting requires cloud provider authorization (`P4-01`).
+### Scene 5 — Recommendations, Live Job Listings & Paginated History (3:45 – 4:45)
+1. Open `/jobs` (`client/src/pages/Jobs.jsx`) to filter recommendations and refresh HTTP/HTTPS-validated live listings.
+2. Open `/history` (`client/src/pages/History.jsx`), inspect paginated history, open any record modal (including 8-card coaching + retry), and compare two snapshots cleanly.

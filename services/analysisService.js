@@ -5,11 +5,17 @@ const extractTextFromPDF = require("../utils/pdfParser");
 const extractSkillsFromText = require("../utils/skillExtractor");
 const calculateScore = require("../utils/calculateScore");
 const analyzeSections = require("../utils/resumeSectionAnalyzer");
-const { calculateResumeReadiness, computeCompositeAtsScore } = require("../utils/resumeQualityScorer");
+const {
+    calculateResumeReadiness,
+    computeCompositeAtsScore,
+    buildScoreExplanation
+} = require("../utils/resumeQualityScorer");
 const recommendJobs = require("../utils/recommendJobs");
 const generateFeedback = require("../utils/aiFeedback");
+const { generateLocalCoaching } = require("../utils/localCoachingEngine");
+const { prepareSanitizedAiContext, prepareSanitizedAiContextFromRecord } = require("../utils/resumeSanitizer");
 const { analyzeJobDescription, evaluateVacancyFit } = require("../utils/jdAnalyzer");
-const { fetchMarketRoleRequirements } = require("../utils/liveMarketRoles");
+const { fetchMarketRoleRequirements, buildNoLiveDataMeta } = require("../utils/liveMarketRoles");
 const jobRoleRepository = require("../repositories/jobRoleRepository");
 const resumeRepository = require("../repositories/resumeRepository");
 const metrics = require("../utils/metrics");
@@ -31,8 +37,178 @@ async function safeUnlink(filePath) {
     }
 }
 
+function parseConsentFlag(rawValue) {
+    if (rawValue === true) return true;
+    if (typeof rawValue === "string") {
+        const normalized = rawValue.trim().toLowerCase();
+        return normalized === "true" || normalized === "1" || normalized === "yes";
+    }
+    return false;
+}
+
+async function resolveCoachingWithFallback({
+    aiConsent = false,
+    forceSanitizationFailure = false,
+    resumeText = "",
+    preSanitizedResult = null,
+    resolvedRoleTitle,
+    analysisMode,
+    result,
+    roleMatchScore,
+    readiness,
+    skillClassification,
+    scoreExplanation,
+    sectionDetails,
+    experienceDetails,
+    jdDetails,
+    liveMarketMeta,
+    requestId
+}) {
+    const buildLocal = () => generateLocalCoaching({
+        role: resolvedRoleTitle,
+        analysisMode,
+        evaluationStatus: result.evaluationStatus,
+        roleMatchScore,
+        resumeQualityScore: readiness.resumeQualityScore,
+        evidenceStrengthScore: readiness.evidenceStrengthScore,
+        generalReadinessScore: readiness.generalReadinessScore,
+        skillClassification,
+        detectedSkills: skillClassification.detectedSkills || [],
+        matchedSkills: result.matchedSkills || [],
+        missingSkills: result.missingSkills || [],
+        matchedOptionalSkills: result.matchedOptionalSkills || [],
+        missingOptionalSkills: result.missingOptionalSkills || [],
+        unverifiableRequirements: result.unverifiableRequirements || [],
+        sectionDetails,
+        experienceDetails,
+        improvements: readiness.improvements || [],
+        jdDetails,
+        liveMarketMeta
+    });
+
+    if (!aiConsent) {
+        return {
+            aiFeedback: buildLocal(),
+            aiConsentGiven: false,
+            aiProvider: "local",
+            aiModel: "deterministic-local-v1",
+            aiGeneratedAt: new Date(),
+            aiProcessingStatus: "local_only_no_consent",
+            aiStatusDetail: "External Groq AI processing not enabled by user consent; generated local deterministic coaching.",
+            externalAiSent: false,
+            aiError: null
+        };
+    }
+
+    const prep = preSanitizedResult || prepareSanitizedAiContext({
+        resumeText,
+        roleTitle: resolvedRoleTitle,
+        analysisMode,
+        evaluationStatus: result.evaluationStatus,
+        roleMatchScore,
+        resumeQualityScore: readiness.resumeQualityScore,
+        evidenceStrengthScore: readiness.evidenceStrengthScore,
+        generalReadinessScore: readiness.generalReadinessScore,
+        skillClassification,
+        matchedSkills: result.matchedSkills || [],
+        missingSkills: result.missingSkills || [],
+        matchedOptionalSkills: result.matchedOptionalSkills || [],
+        missingOptionalSkills: result.missingOptionalSkills || [],
+        unverifiableRequirements: result.unverifiableRequirements || [],
+        scoreExplanation,
+        sectionDetails,
+        experienceDetails,
+        jdDetails,
+        readinessImprovements: readiness.improvements || [],
+        forceSanitizationFailure
+    });
+
+    if (!prep.safeToSend) {
+        logger.warn("sanitization_blocked_external_ai", {
+            requestId,
+            reason: prep.reason
+        });
+        return {
+            aiFeedback: buildLocal(),
+            aiConsentGiven: true,
+            aiProvider: "local",
+            aiModel: "deterministic-local-v1",
+            aiGeneratedAt: new Date(),
+            aiProcessingStatus: "local_fallback_sanitization_blocked",
+            aiStatusDetail: prep.reason,
+            externalAiSent: false,
+            aiError: {
+                status: 422,
+                code: "SANITIZATION_BLOCKED",
+                message: prep.reason,
+                retryable: false
+            }
+        };
+    }
+
+    const aiStart = Date.now();
+    try {
+        const llmFeedback = await generateFeedback(prep.payload, resolvedRoleTitle, {
+            forceSanitizationFailure
+        });
+        metrics.recordAiTiming(Date.now() - aiStart, { ok: true, isTimeout: false });
+        const usedModel = llmFeedback.aiModel || process.env.GROQ_MODEL || "";
+        return {
+            aiFeedback: llmFeedback,
+            aiConsentGiven: true,
+            aiProvider: "groq",
+            aiModel: usedModel,
+            aiGeneratedAt: new Date(),
+            aiProcessingStatus: "groq_success",
+            aiStatusDetail: "",
+            externalAiSent: true,
+            aiError: null
+        };
+    } catch (error) {
+        const status = error?.status || 500;
+        const code = error?.code || "GROQ_REQUEST_FAILED";
+        const sanitizeFn = typeof generateFeedback.sanitizeErrorMessage === "function"
+            ? generateFeedback.sanitizeErrorMessage
+            : (m) => String(m || "Groq request failed");
+        const safeMessage = sanitizeFn(error?.message) || "Groq AI feedback unavailable; local coaching displayed instead.";
+        const retryable = Boolean(error?.retryable);
+
+        metrics.recordAiTiming(Date.now() - aiStart, {
+            ok: false,
+            isTimeout: status === 504
+        });
+        logger.warn("groq_coaching_fallback", { requestId, status, code, retryable });
+
+        const isUnconfigured = code === "GROQ_API_KEY_MISSING" || code === "GROQ_MODEL_MISSING";
+        const isSanitizationBlocked = code === "SANITIZATION_BLOCKED";
+
+        return {
+            aiFeedback: buildLocal(),
+            aiConsentGiven: true,
+            aiProvider: "local",
+            aiModel: "deterministic-local-v1",
+            aiGeneratedAt: new Date(),
+            aiProcessingStatus: isSanitizationBlocked
+                ? "local_fallback_sanitization_blocked"
+                : isUnconfigured
+                    ? "local_fallback_unconfigured"
+                    : "local_fallback_error",
+            aiStatusDetail: safeMessage,
+            externalAiSent: !isUnconfigured && !isSanitizationBlocked,
+            aiError: {
+                status,
+                code,
+                message: safeMessage,
+                retryable
+            }
+        };
+    }
+}
+
 async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
     const tempFilePath = file?.path;
+    let resumeText = null;
+
     try {
         const params = roleParams || {};
         const rawJd = typeof params.jobDescription === "string" ? params.jobDescription.trim() : "";
@@ -81,27 +257,22 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                     body: { message: "Please provide a target job title for Live Market analysis" }
                 };
             }
-            const marketRole = await fetchMarketRoleRequirements(rawRole.slice(0, 120), {
+            analysisMode = "live_market";
+            resolvedRoleTitle = rawRole.slice(0, 120);
+            const marketRole = await fetchMarketRoleRequirements(resolvedRoleTitle, {
                 fetcher: params.marketFetcher
             });
             if (marketRole && Array.isArray(marketRole.requiredSkills) && marketRole.requiredSkills.length > 0) {
-                analysisMode = "live_market";
-                resolvedRoleTitle = rawRole.slice(0, 120);
                 roleResolutionMethod = "live_market_consensus";
                 scoringRoleData = marketRole;
                 liveMarketMeta = marketRole.sourceMeta;
             } else {
-                // Graceful fallback to General Readiness Audit when live market feeds return empty/offline
-                analysisMode = "general_audit";
-                resolvedRoleTitle = rawRole.slice(0, 120);
-                roleResolutionMethod = "general_audit";
-                liveMarketMeta = {
-                    mode: "live_market_unavailable",
-                    providers: [],
-                    postingsAnalyzed: 0,
-                    consensusThreshold: 0,
-                    sampleRoles: []
-                };
+                // Honest unavailability: never invent scores or pretend live market succeeded
+                roleResolutionMethod = "live_market_consensus";
+                scoringRoleData = null;
+                liveMarketMeta = buildNoLiveDataMeta(
+                    `No live external job listings with extractable requirements matched "${resolvedRoleTitle}" right now.`
+                );
             }
         } else {
             const resolved = await jobRoleRepository.resolveTargetRole(params);
@@ -113,23 +284,9 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             legacyRoleInferred = resolved.legacyRoleInferred;
             resolvedRoleTitle = selectedRole.displayTitle || selectedRole.title;
             scoringRoleData = selectedRole;
-
-            // Step 2: When a DB role cannot be reliably evaluated from CSV (NEEDS_REVIEW), attempt live market consensus fallback
-            if (selectedRole.canReliablyEvaluate === false) {
-                const marketRole = await fetchMarketRoleRequirements(resolvedRoleTitle, {
-                    fetcher: params.marketFetcher
-                });
-                if (marketRole && Array.isArray(marketRole.requiredSkills) && marketRole.requiredSkills.length > 0) {
-                    analysisMode = "live_market";
-                    roleResolutionMethod = "live_market_consensus";
-                    scoringRoleData = marketRole;
-                    liveMarketMeta = marketRole.sourceMeta;
-                }
-            }
         }
 
         const pdfStart = Date.now();
-        let resumeText;
         try {
             resumeText = await extractTextFromPDF(tempFilePath);
             metrics.recordPdfTiming(Date.now() - pdfStart, true);
@@ -137,6 +294,7 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             metrics.recordPdfTiming(Date.now() - pdfStart, false);
             throw pdfErr;
         } finally {
+            // Immediate temp file unlink right after local extraction (before any downstream processing)
             await safeUnlink(tempFilePath);
         }
 
@@ -156,6 +314,7 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             sectionAnalysis,
             recommendedJobs
         });
+        const skillClassification = readiness.skillClassification;
 
         if (isJdMode && jdDetails) {
             const vacancyFit = evaluateVacancyFit({ jdDetails, sectionAnalysis });
@@ -169,18 +328,19 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
         }
 
         let result;
-        let composite;
+        let roleMatchScore = null;
         if (analysisMode === "general_audit") {
+            roleMatchScore = null;
             result = {
-                matchScore: readiness.overallScore,
-                scoreDisplay: `${readiness.overallScore}/100 (ATS Readiness)`,
+                matchScore: readiness.generalReadinessScore,
+                scoreDisplay: `${readiness.generalReadinessScore}/100 (General Readiness)`,
                 evaluationStatus: "COMPLETE_EVALUATION",
-                matchedSkills: resumeSkills,
+                matchedSkills: skillClassification.detectedSkills,
                 missingSkills: readiness.improvements,
                 matchedOptionalSkills: [],
                 missingOptionalSkills: [],
-                verifiableSkillCount: resumeSkills.length,
-                matchedVerifiableCount: resumeSkills.length,
+                verifiableSkillCount: skillClassification.detectedCount,
+                matchedVerifiableCount: skillClassification.evidenceBackedCount,
                 totalRequirementsCount: 100,
                 unverifiableCount: 0,
                 unverifiableRequirements: [],
@@ -188,76 +348,133 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                 canReliablyEvaluate: true,
                 formulaExplanation: readiness.formulaExplanation
             };
-            composite = {
-                compositeScore: readiness.overallScore,
-                formula: readiness.formulaExplanation
+        } else if (analysisMode === "live_market" && !scoringRoleData) {
+            roleMatchScore = null;
+            result = {
+                matchScore: null,
+                scoreDisplay: "No live data",
+                evaluationStatus: "NEEDS_REVIEW",
+                matchedSkills: [],
+                missingSkills: [],
+                matchedOptionalSkills: [],
+                missingOptionalSkills: [],
+                verifiableSkillCount: 0,
+                matchedVerifiableCount: 0,
+                totalRequirementsCount: 0,
+                unverifiableCount: 0,
+                unverifiableRequirements: [],
+                needsDataReview: true,
+                canReliablyEvaluate: false,
+                formulaExplanation:
+                    liveMarketMeta?.message ||
+                    "No live job postings matched right now. Switch to General Audit, Job Role Profile, or Custom Job Description."
             };
         } else {
             result = calculateScore(resumeSkills, scoringRoleData);
-            if (analysisMode === "live_market" && liveMarketMeta) {
-                result.scoreDisplay = `${result.matchScore}% (Live Market · ${liveMarketMeta.postingsAnalyzed} postings)`;
-                result.formulaExplanation = `${result.formulaExplanation} Derived from ${liveMarketMeta.postingsAnalyzed} live posting(s) via ${liveMarketMeta.providers.join(", ") || "market feeds"}.`;
+            if (result.evaluationStatus === "NEEDS_REVIEW" || result.canReliablyEvaluate === false) {
+                roleMatchScore = null;
+                result.scoreDisplay = "Benchmark unavailable";
+            } else {
+                roleMatchScore = result.matchScore;
+                if (analysisMode === "live_market" && liveMarketMeta) {
+                    result.scoreDisplay = `${result.matchScore}% (Live Market · ${liveMarketMeta.postingsAnalyzed} postings)`;
+                    result.formulaExplanation = `${result.formulaExplanation} Derived from ${liveMarketMeta.postingsAnalyzed} live posting(s) via ${(liveMarketMeta.providers || []).join(", ") || "market feeds"}.`;
+                }
             }
-            composite = computeCompositeAtsScore({
-                verifiedSkillScore: result.matchScore,
+        }
+
+        const composite = analysisMode === "general_audit"
+            ? { compositeScore: readiness.generalReadinessScore, formula: readiness.formulaExplanation }
+            : computeCompositeAtsScore({
+                roleMatchScore,
                 evaluationStatus: result.evaluationStatus,
                 matchedOptionalCount: (result.matchedOptionalSkills || []).length,
                 optionalTotalCount: (result.matchedOptionalSkills || []).length + (result.missingOptionalSkills || []).length,
-                readinessScore: readiness.overallScore
+                resumeQualityScore: readiness.resumeQualityScore,
+                evidenceStrengthScore: readiness.evidenceStrengthScore,
+                generalReadinessScore: readiness.generalReadinessScore
             });
-        }
 
-        const aiContextTitle = isJdMode
-            ? `${resolvedRoleTitle} (Required skills: ${jdDetails.requiredSkills.slice(0, 10).join(", ") || "see JD"})`
-            : analysisMode === "live_market" && scoringRoleData?.requiredSkills?.length
-                ? `${resolvedRoleTitle} (Market skills: ${scoringRoleData.requiredSkills.slice(0, 10).join(", ")})`
-                : resolvedRoleTitle;
+        const scoreExplanation = buildScoreExplanation({
+            analysisMode,
+            roleTitle: resolvedRoleTitle,
+            roleMatchResult: result,
+            readiness,
+            composite,
+            jdDetails,
+            liveMarketMeta
+        });
 
-        const missingSections = Object.entries(sectionAnalysis.sections || {})
-            .filter(([, present]) => !present)
-            .map(([sectionName]) => sectionName);
+        const experienceDetails = {
+            estimatedYears: sectionAnalysis.signals?.estimatedExperienceYears || 0,
+            estimatedMonths: sectionAnalysis.signals?.estimatedExperienceMonths || 0,
+            experienceSpanCount: sectionAnalysis.signals?.experienceSpanCount || 0,
+            internshipDetected: Boolean(sectionAnalysis.signals?.internshipDetected),
+            projectCount: sectionAnalysis.signals?.projectCount || 0,
+            detectedDegrees: sectionAnalysis.signals?.detectedDegrees || [],
+            educationEntriesCount: sectionAnalysis.signals?.educationEntriesCount || 0
+        };
 
-        let aiFeedback = null;
-        let aiError = null;
-        const aiStart = Date.now();
+        const aiConsent = parseConsentFlag(params.aiConsent);
+
+        // Consent-gated Groq coaching with PII scrubbing and safe deterministic local fallback
+        let coachingOutcome;
         try {
-            aiFeedback = await generateFeedback(resumeText, aiContextTitle, {
-                analysisContext: {
-                    analysisMode,
-                    evaluationStatus: result.evaluationStatus,
-                    matchScore: result.matchScore,
-                    compositeScore: composite.compositeScore,
-                    matchedSkills: result.matchedSkills,
-                    missingSkills: result.missingSkills,
-                    matchedOptionalSkills: result.matchedOptionalSkills,
-                    missingOptionalSkills: result.missingOptionalSkills,
-                    missingSections,
-                    readinessImprovements: readiness.improvements,
-                    jdExperienceRequirements: jdDetails?.experienceRequirements,
-                    jdEducationRequirements: jdDetails?.educationRequirements
-                }
+            coachingOutcome = await resolveCoachingWithFallback({
+                aiConsent,
+                forceSanitizationFailure: Boolean(params.forceSanitizationFailure),
+                resumeText,
+                resolvedRoleTitle,
+                analysisMode,
+                result,
+                roleMatchScore,
+                readiness,
+                skillClassification,
+                scoreExplanation,
+                sectionDetails: sectionAnalysis.sections,
+                experienceDetails,
+                jdDetails,
+                liveMarketMeta,
+                requestId
             });
-            metrics.recordAiTiming(Date.now() - aiStart, { ok: true, isTimeout: false });
-        } catch (error) {
-            const status = error.status || 500;
-            const code = error.code || "AI_FEEDBACK_FAILED";
-            const message = error.message || "AI feedback generation failed";
-            const retryable = Boolean(error.retryable);
-            metrics.recordAiTiming(Date.now() - aiStart, {
-                ok: false,
-                isTimeout: code === "GROQ_TIMEOUT" || code === "GEMINI_TIMEOUT" || status === 504
-            });
-            console.error(`AI ERROR [${status} / ${code}]:`, message);
-            logger.warn("ai_feedback_failed", { requestId, status, code, retryable });
-            aiError = { status, code, message, retryable };
+        } finally {
+            // Explicitly drop extracted resume text from RAM immediately after processing
+            resumeText = null;
         }
+
+        const {
+            aiFeedback,
+            aiConsentGiven,
+            aiProvider,
+            aiModel,
+            aiGeneratedAt,
+            aiProcessingStatus,
+            aiStatusDetail,
+            externalAiSent,
+            aiError
+        } = coachingOutcome;
 
         const roleSourceRows = selectedRole && Array.isArray(selectedRole.sourceRows) ? selectedRole.sourceRows : [];
+        const privacyGuarantee = {
+            rawTextPersisted: false,
+            pdfPersisted: false,
+            externalAiSent,
+            directIdentifiersStripped: true
+        };
+
         const saved = await resumeRepository.createAnalysisRecord({
             user: userId,
             fileName: upload.sanitizeOriginalFilename(file.originalname),
-            detectedSkills: resumeSkills,
+            detectedSkills: skillClassification.detectedSkills,
+            evidenceBackedSkills: skillClassification.evidenceBackedSkills,
+            listedOnlySkills: skillClassification.listedOnlySkills,
+            independentlyVerifiedSkills: skillClassification.independentlyVerifiedSkills,
+            verificationStatus: skillClassification.verificationStatus,
             matchScore: result.matchScore,
+            roleMatchScore,
+            resumeQualityScore: readiness.resumeQualityScore,
+            evidenceStrengthScore: readiness.evidenceStrengthScore,
+            generalReadinessScore: readiness.generalReadinessScore,
             scoreDisplay: result.scoreDisplay,
             evaluationStatus: result.evaluationStatus,
             verifiableSkillCount: result.verifiableSkillCount,
@@ -282,9 +499,18 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             matchedOptionalSkills: result.matchedOptionalSkills,
             missingOptionalSkills: result.missingOptionalSkills,
             scoreFormulaExplanation: result.formulaExplanation,
+            scoreExplanation,
+            experienceDetails,
+            privacyGuarantee,
+            aiConsentGiven,
+            aiProvider,
+            aiModel,
+            aiGeneratedAt,
+            aiProcessingStatus,
+            aiStatusDetail,
             compositeScore: composite.compositeScore,
             compositeFormula: composite.formula,
-            readinessScore: readiness.overallScore,
+            readinessScore: readiness.generalReadinessScore,
             readinessBreakdown: readiness,
             ...(liveMarketMeta ? { liveMarketMeta } : {}),
             missingSkills: result.missingSkills,
@@ -296,10 +522,15 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
 
         const scoreBreakdown = {
             matchScore: result.matchScore,
+            roleMatchScore,
+            resumeQualityScore: readiness.resumeQualityScore,
+            evidenceStrengthScore: readiness.evidenceStrengthScore,
+            generalReadinessScore: readiness.generalReadinessScore,
             compositeScore: composite.compositeScore,
             compositeFormula: composite.formula,
-            readinessScore: readiness.overallScore,
+            readinessScore: readiness.generalReadinessScore,
             readinessBreakdown: readiness,
+            scoreExplanation,
             ...(liveMarketMeta ? { liveMarketMeta } : {}),
             scoreDisplay: result.scoreDisplay,
             evaluationStatus: result.evaluationStatus,
@@ -324,10 +555,23 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                 analysisMode,
                 ...(isJdMode ? { jdDetails, targetDescription: rawJd } : {}),
                 matchScore: result.matchScore,
+                roleMatchScore,
+                resumeQualityScore: readiness.resumeQualityScore,
+                evidenceStrengthScore: readiness.evidenceStrengthScore,
+                generalReadinessScore: readiness.generalReadinessScore,
                 compositeScore: composite.compositeScore,
                 compositeFormula: composite.formula,
-                readinessScore: readiness.overallScore,
+                readinessScore: readiness.generalReadinessScore,
                 readinessBreakdown: readiness,
+                scoreExplanation,
+                experienceDetails,
+                privacyGuarantee,
+                aiConsentGiven,
+                aiProvider,
+                aiModel,
+                aiGeneratedAt,
+                aiProcessingStatus,
+                aiStatusDetail,
                 ...(liveMarketMeta ? { liveMarketMeta } : {}),
                 scoreDisplay: result.scoreDisplay,
                 evaluationStatus: result.evaluationStatus,
@@ -350,7 +594,11 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                 roleResolutionMethod,
                 legacyRoleInferred,
                 certifications: selectedRole && Array.isArray(selectedRole.certifications) ? selectedRole.certifications : [],
-                detectedSkills: resumeSkills,
+                detectedSkills: skillClassification.detectedSkills,
+                evidenceBackedSkills: skillClassification.evidenceBackedSkills,
+                listedOnlySkills: skillClassification.listedOnlySkills,
+                independentlyVerifiedSkills: skillClassification.independentlyVerifiedSkills,
+                verificationStatus: skillClassification.verificationStatus,
                 missingSkills: result.missingSkills,
                 aiFeedback,
                 ...(aiError ? { aiError } : {}),
@@ -360,11 +608,100 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             }
         };
     } finally {
+        resumeText = null;
         await safeUnlink(tempFilePath);
     }
 }
 
+/**
+ * Regenerates Groq AI feedback (when user consents) or deterministic local coaching
+ * in-place on an existing user-owned analysis record using derived fields only—
+ * never re-uploading the PDF, never duplicating DB documents, and never mutating ATS scores.
+ */
+async function refreshCoachingForUser(resumeId, userId, options = {}) {
+    const doc = await resumeRepository.findByIdForUser(resumeId, userId);
+    if (!doc) {
+        return null;
+    }
+
+    const rb = doc.readinessBreakdown || {};
+    const classification = rb.skillClassification || {
+        detectedSkills: Array.isArray(doc.detectedSkills) ? doc.detectedSkills : [],
+        evidenceBackedSkills: Array.isArray(doc.evidenceBackedSkills) ? doc.evidenceBackedSkills : [],
+        listedOnlySkills: Array.isArray(doc.listedOnlySkills) ? doc.listedOnlySkills : [],
+        independentlyVerifiedSkills: [],
+        detectedCount: Array.isArray(doc.detectedSkills) ? doc.detectedSkills.length : 0,
+        evidenceBackedCount: Array.isArray(doc.evidenceBackedSkills) ? doc.evidenceBackedSkills.length : 0,
+        listedOnlyCount: Array.isArray(doc.listedOnlySkills) ? doc.listedOnlySkills.length : 0,
+        independentlyVerifiedCount: 0
+    };
+
+    const roleMatchScore = doc.roleMatchScore !== undefined
+        ? doc.roleMatchScore
+        : (doc.analysisMode === "general_audit" ? null : doc.matchScore ?? null);
+    const readiness = {
+        resumeQualityScore: doc.resumeQualityScore ?? rb.resumeQualityScore ?? doc.structureScore ?? 0,
+        evidenceStrengthScore: doc.evidenceStrengthScore ?? rb.evidenceStrengthScore ?? 0,
+        generalReadinessScore: doc.generalReadinessScore ?? doc.readinessScore ?? rb.overallScore ?? 0,
+        improvements: rb.improvements || []
+    };
+
+    const resultSummary = {
+        evaluationStatus: doc.evaluationStatus || "COMPLETE_EVALUATION",
+        matchedSkills: doc.matchedSkills || [],
+        missingSkills: doc.missingSkills || [],
+        matchedOptionalSkills: doc.matchedOptionalSkills || [],
+        missingOptionalSkills: doc.missingOptionalSkills || [],
+        unverifiableRequirements: doc.unverifiableRequirements || []
+    };
+
+    const useGroq = options.useGroq !== false;
+    const explicitConsent = options.aiConsent !== undefined ? parseConsentFlag(options.aiConsent) : Boolean(doc.aiConsentGiven);
+    const sanitizedFromRecord = prepareSanitizedAiContextFromRecord(doc);
+
+    const outcome = await resolveCoachingWithFallback({
+        aiConsent: useGroq && explicitConsent,
+        preSanitizedResult: sanitizedFromRecord,
+        resolvedRoleTitle: doc.role || "Target Role",
+        analysisMode: doc.analysisMode || "role_template",
+        result: resultSummary,
+        roleMatchScore,
+        readiness,
+        skillClassification: classification,
+        scoreExplanation: doc.scoreExplanation || null,
+        sectionDetails: doc.sectionDetails || {},
+        experienceDetails: doc.experienceDetails || {},
+        jdDetails: doc.jdDetails || null,
+        liveMarketMeta: doc.liveMarketMeta || null,
+        requestId: options.requestId
+    });
+
+    const updated = await resumeRepository.updateCoachingForUser(resumeId, userId, {
+        aiFeedback: outcome.aiFeedback,
+        aiConsentGiven: explicitConsent,
+        aiProvider: outcome.aiProvider,
+        aiModel: outcome.aiModel,
+        aiGeneratedAt: outcome.aiGeneratedAt,
+        aiProcessingStatus: outcome.aiProcessingStatus,
+        aiStatusDetail: outcome.aiStatusDetail,
+        privacyGuarantee: {
+            rawTextPersisted: false,
+            pdfPersisted: false,
+            externalAiSent: Boolean(doc.privacyGuarantee?.externalAiSent || outcome.externalAiSent),
+            directIdentifiersStripped: true
+        }
+    });
+
+    if (!updated) return null;
+    return {
+        ...updated,
+        ...(outcome.aiError ? { aiError: outcome.aiError } : { aiError: null })
+    };
+}
+
 module.exports = {
     analyzeUploadedResume,
+    refreshCoachingForUser,
+    refreshLocalCoachingForUser: refreshCoachingForUser,
     safeUnlink
 };

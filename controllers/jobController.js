@@ -66,7 +66,12 @@ exports.fetchExternalJobs = async (req, res) => {
             return res.status(401).json({ message: "Authentication required" });
         }
 
-        const outcome = await jobService.fetchExternalJobsForUser(userId);
+        const location = typeof req.query.location === "string" ? req.query.location.trim().slice(0, 80) : "";
+        const refresh = req.query.refresh === "true" || req.query.refresh === "1";
+        const outcome = await jobService.fetchExternalJobsForUser(userId, {
+            location,
+            bypassCache: refresh
+        });
         return res.status(outcome.status).json(outcome.body);
     } catch (err) {
         const status = err?.response?.status || "unknown";

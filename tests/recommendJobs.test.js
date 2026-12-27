@@ -47,7 +47,7 @@ test("P1-05: recommendJobs uses canonical skillResolver aliases and Option S2 sc
     assert.strictEqual(fs.verifiableSkillCount, 7); // devops excluded from denominator
     assert.strictEqual(fs.matchedVerifiableCount, 7);
     assert.strictEqual(fs.matchPercentage, 100);
-    assert.strictEqual(fs.scoreDisplay, "100% (Verified skills only)");
+    assert.strictEqual(fs.scoreDisplay, "100% (Concrete skills only)");
     assert.strictEqual(fs.unverifiableCount, 1);
 
     // Verify 100% parity with calculateScore

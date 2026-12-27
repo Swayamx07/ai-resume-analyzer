@@ -4,14 +4,6 @@ const metrics = require("../utils/metrics");
 
 const router = express.Router();
 
-router.get("/test", (req, res) => {
-    res.send("TEST WORKING");
-});
-
-router.get("/test-analyze", (req, res) => {
-    res.send("Analyze route file is active");
-});
-
 router.get("/health", (req, res) => {
     return res.status(200).json({
         status: "ok",

@@ -165,6 +165,9 @@ function buildMarketConsensusRole(roleTitle, postings = []) {
         unverifiableRequirements: [],
         sourceMeta: {
             mode: "live_market_consensus",
+            status: "live_market_data",
+            dataLabel: "Live market data",
+            retrievedAt: new Date().toISOString(),
             providers: Array.from(providers),
             postingsAnalyzed,
             consensusThreshold: threshold,
@@ -173,6 +176,20 @@ function buildMarketConsensusRole(roleTitle, postings = []) {
                 company: String(p.company || "Employer").slice(0, 80)
             }))
         }
+    };
+}
+
+function buildNoLiveDataMeta(reason = "No matching live job postings were returned for this role.") {
+    return {
+        mode: "live_market_unavailable",
+        status: "no_live_data",
+        dataLabel: "No live data",
+        retrievedAt: new Date().toISOString(),
+        providers: [],
+        postingsAnalyzed: 0,
+        consensusThreshold: 0,
+        sampleRoles: [],
+        message: reason
     };
 }
 
@@ -270,6 +287,7 @@ function clearMarketCache() {
 module.exports = {
     fetchMarketRoleRequirements,
     buildMarketConsensusRole,
+    buildNoLiveDataMeta,
     stripHtmlTags,
     clearMarketCache
 };

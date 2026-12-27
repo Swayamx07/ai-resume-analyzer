@@ -3,7 +3,7 @@
   "info": {
     "title": "AI Resume Analyzer & Job Match API",
     "version": "1.0.0",
-    "description": "Modular MERN backend providing deterministic Option S2 ATS scoring, canonical skill normalization, consolidated job-role matching, custom job-description evaluation, isolated PDF upload processing, in-memory PDF report generation, historical resume comparison, and bounded Groq qualitative coaching."
+    "description": "Privacy-first modular MERN backend providing deterministic ATS dimensions (Role Match, Resume Quality, Evidence Strength, General Career Readiness), canonical skill normalization, consent-gated Groq LLM coaching on PII-scrubbed context (with safe deterministic local fallback), consolidated job-role matching, custom job-description evaluation, isolated PDF extraction, in-memory PDF report export, and historical resume comparison."
   },
   "servers": [
     {
@@ -84,7 +84,10 @@
           "verifiableSkillCount": { "type": "integer", "example": 12 },
           "unverifiableCount": { "type": "integer", "example": 3 },
           "needsDataReview": { "type": "boolean" },
-          "canReliablyEvaluate": { "type": "boolean" }
+          "canReliablyEvaluate": { "type": "boolean" },
+          "dataStatus": { "type": "string", "enum": ["Skills available", "Partial role data", "Benchmark unavailable"] },
+          "dataAvailabilityDetail": { "type": "string" },
+          "previewSkills": { "type": "array", "items": { "type": "string" } }
         }
       },
       "JobRoleDetail": {
@@ -114,9 +117,16 @@
         "properties": {
           "summary": { "type": "string" },
           "strengths": { "type": "array", "items": { "type": "string" } },
+          "weaknesses": { "type": "array", "items": { "type": "string" } },
+          "projectImprovements": { "type": "array", "items": { "type": "string" } },
+          "experienceImprovements": { "type": "array", "items": { "type": "string" } },
+          "atsImprovements": { "type": "array", "items": { "type": "string" } },
           "missingSkills": { "type": "array", "items": { "type": "string" } },
           "suggestions": { "type": "array", "items": { "type": "string" } },
-          "careerAdvice": { "type": "string" }
+          "careerAdvice": { "type": "string" },
+          "generatedBy": { "type": "string", "enum": ["groq_llm", "deterministic_local"] },
+          "aiModel": { "type": "string" },
+          "validationFlags": { "type": "array", "items": { "type": "string" } }
         }
       },
       "RecommendationItem": {
@@ -165,11 +175,34 @@
               "experienceRequirements": { "type": "array", "items": { "type": "string" } },
               "educationRequirements": { "type": "array", "items": { "type": "string" } },
               "importantKeywords": { "type": "array", "items": { "type": "string" } },
-              "unverifiableRequirements": { "type": "array", "items": { "type": "string" } }
+              "unverifiableRequirements": { "type": "array", "items": { "type": "string" } },
+              "minExperienceYears": { "type": "integer", "nullable": true },
+              "requiredEducationLevel": { "type": "string", "nullable": true },
+              "vacancyFit": { "type": "object", "nullable": true }
             }
           },
           "matchScore": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 100 },
+          "roleMatchScore": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 100 },
+          "resumeQualityScore": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 100 },
+          "evidenceStrengthScore": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 100 },
+          "generalReadinessScore": { "type": "integer", "nullable": true, "minimum": 0, "maximum": 100 },
           "scoreDisplay": { "type": "string" },
+          "evidenceBackedSkills": { "type": "array", "items": { "type": "string" } },
+          "listedOnlySkills": { "type": "array", "items": { "type": "string" } },
+          "independentlyVerifiedSkills": { "type": "array", "items": { "type": "string" } },
+          "verificationStatus": { "type": "string" },
+          "scoreExplanation": { "type": "object", "nullable": true },
+          "experienceDetails": { "type": "object", "nullable": true },
+          "privacyGuarantee": { "type": "object", "nullable": true },
+          "aiConsentGiven": { "type": "boolean" },
+          "aiProvider": { "type": "string", "enum": ["groq", "local", ""] },
+          "aiModel": { "type": "string" },
+          "aiGeneratedAt": { "type": "string", "format": "date-time", "nullable": true },
+          "aiProcessingStatus": {
+            "type": "string",
+            "enum": ["groq_success", "local_only_no_consent", "local_fallback_error", "local_fallback_sanitization_blocked", "local_fallback_unconfigured", "legacy"]
+          },
+          "aiStatusDetail": { "type": "string" },
           "evaluationStatus": { "type": "string", "enum": ["COMPLETE_EVALUATION", "PARTIAL_EVALUATION", "NEEDS_REVIEW"] },
           "verifiableSkillCount": { "type": "integer" },
           "matchedVerifiableCount": { "type": "integer" },
@@ -177,6 +210,9 @@
           "unverifiableCount": { "type": "integer" },
           "needsDataReview": { "type": "boolean" },
           "canReliablyEvaluate": { "type": "boolean" },
+          "dataStatus": { "type": "string", "enum": ["Skills available", "Partial role data", "Benchmark unavailable"] },
+          "dataAvailabilityDetail": { "type": "string" },
+          "previewSkills": { "type": "array", "items": { "type": "string" } },
           "unverifiableRequirements": { "type": "array", "items": { "type": "string" } },
           "matchedSkills": { "type": "array", "items": { "type": "string" } },
           "missingSkills": { "type": "array", "items": { "type": "string" } },
@@ -368,6 +404,7 @@
                 "properties": {
                   "resume": { "type": "string", "format": "binary", "description": "PDF file <= 5MB and <= 20 pages beginning with %PDF-x.y" },
                   "analysisMode": { "type": "string", "enum": ["role_template", "job_description", "general_audit", "live_market"], "default": "role_template" },
+                  "aiConsent": { "type": "boolean", "default": false, "description": "Explicit opt-in consent required before sending PII-scrubbed analysis context to Groq" },
                   "role": { "type": "string", "description": "Role display title, market target title (live_market), or custom label (job_description / general_audit)" },
                   "roleId": { "type": "string", "description": "Consolidated JobRole MongoDB ObjectId" },
                   "roleKey": { "type": "string", "description": "Normalized role key (e.g. full-stack-developer)" },
@@ -463,6 +500,36 @@
         }
       }
     },
+    "/api/resumes/{id}/refresh-coaching": {
+      "post": {
+        "tags": ["Analysis & Resumes"],
+        "summary": "Regenerate Groq AI feedback (if consented) or deterministic local coaching in-place on an existing user-owned analysis without duplicating records or altering scores",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "aiConsent": { "type": "boolean", "default": true },
+                  "useGroq": { "type": "boolean", "default": true }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated Resume record with refreshed coaching (includes aiError metadata if Groq fell back to local)" },
+          "400": { "description": "Invalid ID format" },
+          "401": { "description": "Unauthorized" },
+          "404": { "description": "Not found or owned by another user" }
+        }
+      }
+    },
     "/api/jobs/recommend": {
       "get": {
         "tags": ["Recommendations & Saved Jobs"],
@@ -474,8 +541,7 @@
           { "name": "skill", "in": "query", "schema": { "type": "string" } },
           { "name": "minScore", "in": "query", "schema": { "type": "number", "minimum": 0, "maximum": 100 } },
           { "name": "evaluationStatus", "in": "query", "schema": { "type": "string", "enum": ["COMPLETE_EVALUATION", "PARTIAL_EVALUATION"] } },
-          { "name": "experience", "in": "query", "schema": { "type": "string" } },
-          { "name": "location", "in": "query", "schema": { "type": "string" } }
+          { "name": "experience", "in": "query", "schema": { "type": "string" } }
         ],
         "responses": {
           "200": {
@@ -504,10 +570,14 @@
     "/api/jobs/real": {
       "get": {
         "tags": ["Recommendations & Saved Jobs"],
-        "summary": "Fetch live Adzuna India openings derived from the user's latest resume skills",
+        "summary": "Fetch live Adzuna/Remotive job openings derived from detected resume skills (cached 30 min, HTTP/HTTPS links validated)",
         "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "location", "in": "query", "schema": { "type": "string" } },
+          { "name": "refresh", "in": "query", "schema": { "type": "boolean" } }
+        ],
         "responses": {
-          "200": { "description": "Live job array ({ jobs })" },
+          "200": { "description": "Live job array ({ jobs, meta? })" },
           "401": { "description": "Unauthorized" },
           "502": { "description": "External Adzuna API error" },
           "503": { "description": "Adzuna credentials not configured" }
@@ -585,20 +655,6 @@
           "200": { "description": "Token valid" },
           "401": { "description": "Unauthorized" }
         }
-      }
-    },
-    "/api/test": {
-      "get": {
-        "tags": ["Health & Docs"],
-        "summary": "Legacy backend smoke string endpoint",
-        "responses": { "200": { "description": "Returns TEST WORKING" } }
-      }
-    },
-    "/api/test-analyze": {
-      "get": {
-        "tags": ["Health & Docs"],
-        "summary": "Legacy analyze health string endpoint",
-        "responses": { "200": { "description": "Returns route active string" } }
       }
     }
   }

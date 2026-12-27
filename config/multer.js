@@ -20,7 +20,10 @@ ensureUploadDir();
 
 function sanitizeOriginalFilename(rawName) {
     const base = path.basename(String(rawName || "resume.pdf"));
-    const cleaned = base
+    const piiRedacted = base
+        .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, "redacted")
+        .replace(/(?:\+?\d[\d\s\-()]{6,}\d)/g, "redacted");
+    const cleaned = piiRedacted
         .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "_")
         .trim();
     return (cleaned || "resume.pdf").slice(0, 120);

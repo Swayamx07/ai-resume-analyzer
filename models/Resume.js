@@ -78,6 +78,102 @@ const resumeSchema = new mongoose.Schema(
             default: "role_template"
         },
 
+        roleMatchScore: {
+            type: Number,
+            default: null
+        },
+
+        resumeQualityScore: {
+            type: Number,
+            default: null
+        },
+
+        evidenceStrengthScore: {
+            type: Number,
+            default: null
+        },
+
+        generalReadinessScore: {
+            type: Number,
+            default: null
+        },
+
+        evidenceBackedSkills: {
+            type: [String],
+            default: []
+        },
+
+        listedOnlySkills: {
+            type: [String],
+            default: []
+        },
+
+        independentlyVerifiedSkills: {
+            type: [String],
+            default: []
+        },
+
+        verificationStatus: {
+            type: String,
+            default: "NO_INDEPENDENT_VERIFICATION"
+        },
+
+        experienceDetails: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
+        },
+
+        scoreExplanation: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null
+        },
+
+        privacyGuarantee: {
+            rawTextPersisted: { type: Boolean, default: false },
+            pdfPersisted: { type: Boolean, default: false },
+            externalAiSent: { type: Boolean, default: false },
+            directIdentifiersStripped: { type: Boolean, default: true }
+        },
+
+        aiConsentGiven: {
+            type: Boolean,
+            default: false
+        },
+
+        aiProvider: {
+            type: String,
+            enum: ["groq", "local", ""],
+            default: "local"
+        },
+
+        aiModel: {
+            type: String,
+            default: ""
+        },
+
+        aiGeneratedAt: {
+            type: Date,
+            default: null
+        },
+
+        aiProcessingStatus: {
+            type: String,
+            enum: [
+                "groq_success",
+                "local_only_no_consent",
+                "local_fallback_error",
+                "local_fallback_sanitization_blocked",
+                "local_fallback_unconfigured",
+                "legacy"
+            ],
+            default: "local_only_no_consent"
+        },
+
+        aiStatusDetail: {
+            type: String,
+            default: ""
+        },
+
         compositeScore: Number,
 
         compositeFormula: {
@@ -142,9 +238,15 @@ const resumeSchema = new mongoose.Schema(
         aiFeedback: {
             summary: String,
             strengths: [String],
+            weaknesses: [String],
+            projectImprovements: [String],
+            experienceImprovements: [String],
+            atsImprovements: [String],
             missingSkills: [String],
             suggestions: [String],
             careerAdvice: String,
+            generatedBy: String,
+            validationFlags: [String]
         },
 
         structureScore: {
@@ -186,5 +288,32 @@ const resumeSchema = new mongoose.Schema(
 );
 
 resumeSchema.index({ user: 1, createdAt: -1 });
+
+// Privacy guard: reject forbidden PII, raw text, or prompt payloads even if passed dynamically
+resumeSchema.pre("validate", function stripForbiddenPrivacyFields() {
+    const forbidden = [
+        "rawText",
+        "resumeText",
+        "extractedText",
+        "originalPdf",
+        "pdfBuffer",
+        "email",
+        "phone",
+        "address",
+        "personalProfile",
+        "rawExcerpts",
+        "sanitizedResumeText",
+        "sanitizedDocument",
+        "llmPrompt",
+        "rawPrompt",
+        "fullPrompt",
+        "promptMessages"
+    ];
+    for (const key of forbidden) {
+        if (key in this) {
+            this.set(key, undefined, { strict: false });
+        }
+    }
+});
 
 module.exports = mongoose.model("Resume", resumeSchema);

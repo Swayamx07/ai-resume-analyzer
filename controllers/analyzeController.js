@@ -4,6 +4,7 @@ const resumeRepository = require("../repositories/resumeRepository");
 const comparisonService = require("../services/comparisonService");
 const extractTextFromPDF = require("../utils/pdfParser");
 const { generateResumePdfReport } = require("../utils/pdfReportGenerator");
+const logger = require("../utils/logger");
 
 function getAuthenticatedUserId(req) {
     const rawId = req.user && (req.user._id || req.user);
@@ -25,17 +26,20 @@ exports.analyzeResume = async (req, res) => {
             return res.status(400).json({ message: "No resume file uploaded" });
         }
 
-        const { role, roleId, roleKey, jobDescription, analysisMode } = req.body || {};
+        const { role, roleId, roleKey, jobDescription, analysisMode, aiConsent } = req.body || {};
         const outcome = await analysisService.analyzeUploadedResume({
             userId,
             file: req.file,
-            roleParams: { role, roleId, roleKey, jobDescription, analysisMode },
+            roleParams: { role, roleId, roleKey, jobDescription, analysisMode, aiConsent },
             requestId: req.requestId
         });
 
         return res.status(outcome.status).json(outcome.body);
     } catch (error) {
-        console.log("ANALYZE ERROR:", error.message || error);
+        logger.warn("analyze_resume_failed", {
+            requestId: req.requestId,
+            message: error?.message || "Resume analysis failed"
+        });
         const isClientError = error instanceof extractTextFromPDF.PdfValidationError ||
             (error.message && (
                 error.message.includes("PDF") ||
@@ -45,6 +49,35 @@ exports.analyzeResume = async (req, res) => {
         return res.status(isClientError ? 400 : 500).json({
             message: isClientError ? error.message : "Resume analysis failed"
         });
+    }
+};
+
+exports.refreshCoaching = async (req, res) => {
+    try {
+        const userId = getAuthenticatedUserId(req);
+        if (!userId) {
+            return res.status(401).json({ message: "Authentication required" });
+        }
+
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: "Invalid resume ID format" });
+        }
+
+        const { aiConsent, useGroq } = req.body || {};
+        const updated = await analysisService.refreshCoachingForUser(id, userId, {
+            aiConsent,
+            useGroq,
+            requestId: req.requestId
+        });
+        if (!updated) {
+            return res.status(404).json({ message: "Resume analysis not found or unauthorized" });
+        }
+
+        return res.status(200).json(updated);
+    } catch (err) {
+        logger.error("refresh_coaching_error", { requestId: req.requestId, message: err.message });
+        return res.status(500).json({ message: "Failed to regenerate coaching" });
     }
 };
 

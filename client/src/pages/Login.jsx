@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import API from "../api";
 import { AlertCircle, ArrowRight, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import HeroBackground from "../components/HeroBackground";
-import { BrandMark } from "../components/DashboardLayout";
+import BrandMark from "../components/BrandMark";
 import { HeroBlurMount } from "../components/MotionReveal";
 import { extractApiErrorMessage, hasValidSession } from "../utils/authSession";
 

@@ -11,59 +11,57 @@ Build a reliable, secure, multi-user Resume Analysis Platform that:
 - Accepts and safely processes PDF resumes.
 - Extracts and normalizes candidate skills.
 - Compares candidate skills against a selected consolidated job-role profile or a specific job description.
-- Produces deterministic, explainable skill-match scoring.
-- Uses an LLM for supporting feedback (summary, strengths, missing-skill explanations, and career advice), without delegating the numerical score to the LLM.
+- Produces deterministic, explainable skill-match and 4-dimension ATS scoring.
+- Generates personalized 8-category qualitative coaching via opt-in Groq LLM on PII-scrubbed analysis context (`utils/resumeSanitizer.js`, `utils/aiFeedback.js`), with automatic fallback to deterministic local coaching (`utils/localCoachingEngine.js`) whenever consent is declined, sanitization blocks identifiers, or Groq is unavailable (`ADR-021`).
 - Stores user-owned analysis history safely.
 - Provides useful job recommendations and a polished responsive interface.
 - Can be tested, deployed, monitored, documented, and defended in a backend engineering interview.
 
 ## 2. Current status at a glance
 
-**Last verified state audit:** 2026-12-13 (Asia/Kolkata)
+**Last verified state audit:** 2026-12-27 (Asia/Kolkata)
 
 | Area | Current status | Evidence / qualification |
 |---|---|---|
-| Consolidated job-role catalogue | **VERIFIED** | 493 CSV rows consolidated into **351** MongoDB `JobRole` records (`needsDataReview: true` = **316**, `canReliablyEvaluate: false` = **155**); verified by live DB query, `scripts/verifyConsolidatedDb.js`, and live `routes/jobRoutes.js` test. |
-| Deterministic ATS scoring (S2) | **VERIFIED** | `utils/calculateScore.js` calculates concrete-only denominator over verifiable skills; excludes generic requirements and surfaces `"Requirements need review"` when zero verifiable requirements exist. Verified by `scripts/verifyConsolidatedDb.js` and `test_consolidated_migration.js`. |
-| Resume provenance backfill | **VERIFIED** | **99/99** historical `Resume` records backfilled with non-empty `roleKey`, `roleId`, `roleSourceRows`, `legacyRoleInferred: true`, and `roleResolutionMethod: "inferred_from_legacy_title"`; legacy scores, roles, skills, feedback, and timestamps preserved; second run updated 0 records. |
-| Skill extraction | **VERIFIED** (unit suites) | `utils/skillExtractor.js` passed contextual matching and boundary checks in `verify_p1.js` (8/8) and `test_fixes.js` (10/10). |
-| PDF text extraction (parser behavior) | **VERIFIED** (unit suites) | `utils/pdfParser.js` pure-JS `pdf-parse` (`PDFParse`) preserves casing and handles corrupt/spoofed files in `verify_p1.js` and `test_fixes.js`; upload security/abuse hardening remains **PARTIAL** / **PENDING** (`P1-03`). |
-| JWT validation | **VERIFIED** | `middleware/authMiddleware.js` validates `JWT_SECRET`, case-insensitive Bearer tokens, `ObjectId.isValid(decoded.id)` (preventing `500` CastErrors), token expiration (`401`), and user lookup. Verified in `tests/authOwnership.integration.test.js`. |
-| SavedJob ownership | **VERIFIED** | `routes/savedJobs.js` validates user/payload strings (`http`/`https` URLs, rejecting operator injection), scopes `POST /`, `GET /`, `DELETE /:id` by `user: userId` with `ObjectId.isValid`. Verified via two-user BOLA/IDOR tests in `tests/authOwnership.integration.test.js`. |
-| Resume history ownership | **VERIFIED** | `index.js` (`GET /api/resumes`, `GET /api/resumes/:id`, `POST /api/analyze`), `routes/jobRoutes.js`, `routes/recommendationRoutes.js`, and `routes/jobFetcher.js` all enforce `protect` + `userId` scoping (`404` on cross-user access, `400` on invalid IDs). Verified in `tests/authOwnership.integration.test.js`. |
-| Multi-user integration tests | **VERIFIED** | `tests/authOwnership.integration.test.js` executes disposable two-user (`User A` vs `User B`) isolation tests against isolated MongoDB without touching the owner's 99 personal records. |
-| PDF upload validation | **VERIFIED** | `config/multer.js` + `utils/pdfParser.js` enforce `.pdf` ext, PDF MIME, `5 MB` cap (`413`), null-byte/path-separator rejection, pure random filenames, strict byte-0 `%PDF-x.y` signature (blocking polyglots), `20`-page cap, `200k` char cap, blank-page rejection, and `10s` parse timeout (`tests/pdfUploadSecurity.test.js`). |
-| PDF cleanup and resource limits | **VERIFIED** | Uploads go to isolated `os.tmpdir()` (`UPLOAD_TEMP_DIR` overridable), unlinked immediately after `extractTextFromPDF` (before Gemini), awaited in `finally`, and `/uploads` static serving is absent (`404`). Verified zero leaked temp files in `tests/pdfUploadSecurity.test.js`. |
-| Auth validation, route hygiene & security hardening | **VERIFIED** (API protection) | `P1-02`, `P1-03`, and `P2-04` verified: `helmet()`, strict CORS, `256kb` JSON payload limit, zero-dependency sliding-window rate limiters (`auth`, `analyze`, `api`), centralized error middleware, and `.gitignore` exclusions (`tests/apiProtectionAndHealth.test.js`). |
-| AI provider integration & UX | **VERIFIED** (offline & API degraded mode; Groq live smoke **PENDING** user `.env` key) | `utils/aiFeedback.js` calls Groq Chat Completions (`GROQ_API_KEY`, `GROQ_MODEL`, zero external SDK via `fetch`) with `25s` timeouts + `45s` total deadline + `AbortController`, `401`/`403`/`404`/`429` fail-fast + `gsk_` secret redaction, bounded `503`/`504` retries with jitter. `Analyze.jsx` surfaces errors, loading state, degraded-mode banner + Retry button, and hides blank AI cards (`tests/aiFeedback.test.js`, `tests/analyzeDegraded.integration.test.js`). |
-| Full live PDF upload → API → Gemini → MongoDB flow after catalogue migration | **PARTIAL** (API **VERIFIED**; Browser **BLOCKED**) | Live HTTP `POST /api/analyze` (`Full Stack Developer`, isolated `ai-resume-analyzer-e2e` DB + live `gemini-3.6-flash`) **VERIFIED** (`58% (Verified skills only)`, `sourceRows: [101, 275]`, `aiFeedback` persisted). Interactive Chrome walkthrough **BLOCKED** (host `DevToolsActivePort` missing). |
-| Role data review | **VERIFIED** (Phase 1 audit) | All 351 consolidated roles & 9 priority roles audited against `IT_Job_Roles_Skills.csv` in `docs/ROLE_DATA_AUDIT.md`; missing concrete CSV extractor keys (`Maven`, `JUnit`, `J2EE`, `Ansible`, `ETL`, `Hadoop`, `Spark`, `Statistics`, `Power BI`, `Machine Learning`, `Deep Learning`, `Google Cloud`, `Natural Language Processing` -> `NLP`) added with zero collisions (`tests/roleDataQuality.test.js`). |
-| Recommendation skill normalization | **VERIFIED** | `utils/recommendJobs.js` now delegates directly to `calculateScore` + `skillResolver` (Option S2), excluding `NEEDS_REVIEW` roles and unifying alias matching (`tests/recommendJobs.test.js`). |
-| Frontend build & ESLint | **VERIFIED** | Dead broken `Results.jsx` and unused `ResumeUpload.jsx` removed; `App.jsx` & `DashboardLayout.jsx` lint fixes applied; `npm --prefix client run lint` (`0` errors) and `npm --prefix client run build` pass. |
+| Consolidated job-role catalogue & data availability | **VERIFIED** | 493 CSV rows consolidated into **351** MongoDB `JobRole` records sorted alphabetically, with honest `dataStatus` labels (`Skills available`, `Partial role data`, `Benchmark unavailable`) derived dynamically via `repositories/jobRoleRepository.js` and `verifiableSkillCount: 0` when non-evaluable. Verified via `scripts/verifyConsolidatedDb.js` (`351` roles). |
+| Deterministic 4-dimension ATS & Section Engine | **VERIFIED** | `utils/calculateScore.js`, `utils/resumeQualityScorer.js`, and `utils/resumeSectionAnalyzer.js` compute separate Role Match (`Concrete skills only`), Resume Quality, Evidence Strength, and General Career Readiness scores (plus disclosed composite formula), Month-Year/`Present`/internship non-overlapping experience timeline, project counts, and degree credentials without silent live-market fallback in `role_template` mode. |
+| Resume privacy-first persistence & PII redaction | **VERIFIED** (runtime) / **PARTIAL** (legacy flag backfill `--dry-run` only) | Temporary PDFs upload to `os.tmpdir()` and unlink immediately post-extraction; `models/Resume.js` `pre("validate")` strips forbidden raw text/PDF/PII/prompt keys; `utils/resumeSanitizer.js` removes names, emails, phones, addresses, profile links, dates, headers, and employers before consented Groq calls; `config/multer.js` redacts filenames. `scripts/migratePrivacyAudit.js --dry-run` confirmed `0` legacy forbidden text fields across `110` DB resumes (`110` missing `privacyGuarantee` flag awaiting user-approved `--apply`). |
+| 3-tier skill extraction & classification | **VERIFIED** | `utils/skillExtractor.js` fixes single-character `C`/`R`/`Go` false positives (`Objective-C`, `USB-C`, `C-DAC`, `Option C`, `R&D`); `utils/skillClassification.js` separates `detectedSkills`, `evidenceBackedSkills` (proven in projects/experience), `listedOnlySkills`, and `independentlyVerifiedSkills: []` (`NO_INDEPENDENT_VERIFICATION`). |
+| JWT validation | **VERIFIED** | `middleware/authMiddleware.js` validates `JWT_SECRET`, case-insensitive Bearer tokens, `ObjectId.isValid(decoded.id)`, token expiration (`401`), and user lookup. Verified in `tests/authOwnership.integration.test.js`. |
+| SavedJob & External URL ownership | **VERIFIED** | `routes/savedJobs.js` validates string fields and strict `http:`/`https:` URLs (blocking XSS/operator injection) and scopes reads/writes/deletes by `user: userId`. `services/jobService.js` enforces the same `sanitizeExternalUrl` guard on live market listings and caches `/api/jobs/real` (`30 min` TTL). |
+| Resume history ownership, Retry & Pagination | **VERIFIED** | Private endpoints scope strictly to `req.user.id`; `POST /api/resumes/:id/refresh-coaching` regenerates Groq AI (when consented) or local coaching **in place** using derived DB context (`returnDocument: 'after'`), fixing duplicate-record Retry; `History` and `DashboardHome` use API pagination (`page`, `limit`). |
+| Multi-user integration tests | **VERIFIED** | `tests/authOwnership.integration.test.js` and `tests/privacyAndFunctionalFlow.integration.test.js` execute isolated disposable-user tests without modifying owner production history. |
+| PDF upload validation & cleanup | **VERIFIED** | `config/multer.js` + `utils/pdfParser.js` enforce `.pdf` ext, PDF MIME, `5 MB` cap (`413`), null-byte/path-separator rejection, random filenames, strict byte-0 `%PDF-x.y` signature, `20`-page / `200k`-char / `10s` caps, blank-page rejection, immediate temp unlink, and zero `/uploads` static exposure. |
+| Auth validation, route hygiene & security hardening | **VERIFIED** | `helmet()`, strict CORS, strict `client/vercel.json` CSP (`font-src 'self' data:`), env-gated `TRUST_PROXY`, `256kb` JSON cap, sliding-window rate limiters, tightened email regex, removed `/api/test*` dev endpoints (`routes/healthRoutes.js`), and `0` npm audit vulnerabilities (`npm audit fix` + `client` `audit fix`). |
+| Consent-gated Groq AI & Local Fallback | **VERIFIED** (`ADR-021`) | `utils/aiFeedback.js` calls Groq Chat Completions (`GROQ_API_KEY`, verified active `GROQ_MODEL=openai/gpt-oss-20b`) strictly after explicit `aiConsent` and `utils/resumeSanitizer.js` verification, enforcing `25s`/`45s` timeouts, retries, 8-category JSON validation, anti-hallucination `validationFlags`, and safe fallback to `utils/localCoachingEngine.js`. |
+| End-to-end live privacy & scoring flow | **PARTIAL** (API **VERIFIED**; Browser visual check **PENDING**) | Backend privacy, scoring, 4 modes, in-place refresh-coaching, location filter, and PDF export verified in isolated tests; interactive Chrome UI walkthrough remains **PENDING** manual preview. |
+| Role data review | **VERIFIED** | Curated extractor keys and dynamic `evaluateRequirementAudit` preserve review flags accurately without mislabeling non-evaluable roles (`tests/roleDataQuality.test.js`). |
+| Recommendation skill normalization | **VERIFIED** | `utils/recommendJobs.js` delegates to `calculateScore` + `skillResolver` (Option S2), fixes the non-existent `JobRole.location` filter bug on catalog roles, and explains concrete matches (`tests/recommendJobs.test.js`). |
+| Frontend build, ESLint & Bundle Split | **VERIFIED** | Removed unused `chart.js`/`react-chartjs-2`/`tailwind-merge`, replaced external brand image & Google Fonts CDN with local `BrandMark.jsx` & `@fontsource/inter`, added `CoachingFeedbackSection.jsx` + `Analyze.jsx` consent control, lazy-loaded pages/charts (`214.72 kB` main chunk), `0` ESLint errors. |
 | Workspace & governance skill discovery | **VERIFIED** | Antigravity opened on repo root `d:\Resume Analyzer\ai-resume-analyzer`; `AGENTS.md` auto-loaded as workspace rule (`PARTIAL` evidence label included) and both custom skills (`.agents/skills/project-task/SKILL.md`, `.agents/skills/task-verification/SKILL.md`) plus 9 UI skills auto-discovered (verified 2026-12-13). Duplicate staging pack absent. |
 | CI/CD, deployment, monitoring | **PARTIAL** (CI, observability, docs **VERIFIED**; live deploy **BLOCKED**) | `.github/workflows/ci.yml` configured with MongoDB 7 service; `GET /api/health`, `GET /api/ready`, `GET /api/docs` / OpenAPI 3.0.3 (`docs/openapi.json`), `docs/{ARCHITECTURE,TECHNICAL_DOCS,DEPLOYMENT,DEMO_SCRIPT}.md`, `render.yaml`, and `client/vercel.json` verified (`tests/phase4DocsAndOpenApi.test.js`). Live external cloud deploy (`P4-01`) remains **BLOCKED** pending Atlas/Render/Vercel credentials and owner authorization. |
 
 ## 3. Technology stack
 
-**Verified against `package.json`, `client/package.json`, `.env.example`, and source code (2026-12-13):**
+**Verified against `package.json`, `client/package.json`, `.env.example`, and source code (2026-12-27):**
 
 - Frontend: React (`^19.2.0`) + Vite (`^7.2.4`), Tailwind CSS (`^4.1.18`), Axios (`^1.13.3`), Recharts (`^3.7.0`), Framer Motion (`^12.35.2`), Lucide React (`^0.575.0`), `@fontsource/inter`.
 - Backend: Node.js + Express (`^5.2.1`), Helmet (`^8.1.0`), CORS (`^2.8.5`).
 - Database: MongoDB + Mongoose (`^9.1.5`).
 - Authentication: JWT (`jsonwebtoken ^9.0.3`) + `bcrypt ^6.0.0` (`middleware/authMiddleware.js`, `controllers/authController.js`).
 - PDF upload & parsing: `multer ^2.0.2` (`config/multer.js`), pure-JS `pdf-parse ^2.4.5` (`utils/pdfParser.js`), plus zero-dependency PDF 1.4 export (`utils/pdfReportGenerator.js`).
-- LLM: Groq Chat Completions API via zero-dependency Node `fetch` (`GROQ_API_KEY`, `.env.example` configures `GROQ_MODEL=openai/gpt-oss-120b`, superseding `@google/genai` per `ADR-018`).
-- Source job-role dataset: `IT_Job_Roles_Skills.csv`.
+- Coaching Engine: Consent-gated Groq Chat Completions API via HTTPS `fetch` (`GROQ_API_KEY`, active `GROQ_MODEL=openai/gpt-oss-20b`) receiving PII-scrubbed analysis context (`utils/resumeSanitizer.js`), paired with deterministic local coaching fallback (`utils/localCoachingEngine.js`, `ADR-021`).
+- Source job-role dataset: `IT_Job_Roles_Skills.csv` (plus optional outbound metadata-only search queries to Adzuna/Remotive/Arbeitnow with `30 min` TTL cache and zero resume PII).
 
 Never record actual API keys, secrets, or `.env` values in this file.
 
 ## 4. Repository context
 
-**Verified Git state & folders (2026-12-13):**
+**Verified Git state & folders (2026-12-27):**
 
-- **Active branch:** `ui-redesign...origin/ui-redesign` (local commits `a8bc0f3`, `0b85ca8`, `6b0bf00`, `40ce019`, `5a9ac4e`, `6463bdd` + Phase 4 commit; never pushed to remote).
-- **Intentionally excluded local artifacts:** `client/package-lock.json` (pre-existing drift preserved untouched per owner instruction), legacy `scripts/backupJobRoles.js` & `scripts/verifyCleanSync.js`, 7 unreferenced `.agents/skills/*` directories, and gitignored `.env`, `uploads/`, `backups/`, `node_modules/`.
-- **Root test scripts (`node --test`):** `npm test` executes `6` permanent offline unit suites (`tests/{aiFeedback,recommendJobs,roleDataQuality,scoringAndExtraction,jdAndExplainableScore,phase4DocsAndOpenApi}.test.js`); `npm run test:integration` executes `7` real-MongoDB integration suites (`tests/{authOwnership.integration,pdfUploadSecurity,analyzeDegraded.integration,apiProtectionAndHealth,mongoOptimization,reliabilityAndConcurrency,phase3Flows.integration}.test.js`) against isolated `ai-resume-analyzer-test-*` DBs.
+- **Active branch:** `ui-redesign...origin/ui-redesign` (working tree holds uncommitted privacy-first refactoring + UI/security updates; never reset or auto-committed).
+- **Intentionally excluded / local items:** `client/package-lock.json` lockfile updates reviewed on disk (`audit fix` & unused dependency removal), legacy `scripts/backupJobRoles.js` & `scripts/verifyCleanSync.js`, manual `test-groq.mjs` script (now obsolete for runtime analysis per `ADR-020`), and gitignored `.env`, `uploads/`, `backups/`, `node_modules/`.
+- **Root test scripts (`node --test`):** `npm test` executes `6` permanent offline unit suites (`tests/{aiFeedback,recommendJobs,roleDataQuality,scoringAndExtraction,jdAndExplainableScore,phase4DocsAndOpenApi}.test.js`); `npm run test:integration` executes `8` real-MongoDB integration suites (`tests/{authOwnership.integration,pdfUploadSecurity,analyzeDegraded.integration,apiProtectionAndHealth,mongoOptimization,reliabilityAndConcurrency,phase3Flows.integration,privacyAndFunctionalFlow.integration}.test.js`) against isolated `ai-resume-analyzer-test-*` DBs.
 
 **Verified project folders (`d:\Resume Analyzer\ai-resume-analyzer`):**
 
@@ -77,8 +75,8 @@ Never record actual API keys, secrets, or `.env` values in this file.
 - `middleware/` — `authMiddleware.js`, `errorMiddleware.js`, `rateLimit.js`, `requestContext.js`.
 - `models/` — `JobRole.js`, `Resume.js`, `SavedJob.js`, `User.js`.
 - `routes/` — `authRoutes.js`, `docsRoutes.js`, `healthRoutes.js`, `jobFetcher.js`, `jobRoutes.js`, `recommendationRoutes.js`, `resumeRoutes.js`, `savedJobs.js`.
-- `scripts/` — `importCSV.js`, `backupBeforeConsolidation.js`, `backfillResumeRoleProvenance.js`, `rollbackConsolidation.js` (`STATUS: UNTESTED`), `verifyConsolidatedDb.js`, `lintBackend.js`, `benchmarkSyncPipeline.js`, plus guarded/legacy scripts (`importJobs.js`, `convertJobs.js`, `backupJobRoles.js`, `verifyCleanSync.js`).
-- `utils/` — `pdfParser.js`, `pdfReportGenerator.js`, `skillExtractor.js`, `skillResolver.js`, `calculateScore.js`, `jdAnalyzer.js`, `jobRoleNormalizer.js`, `aiFeedback.js`, `recommendJobs.js`, `resumeSectionAnalyzer.js`, `logger.js`, `metrics.js`.
+- `scripts/` — `importCSV.js`, `backupBeforeConsolidation.js`, `backfillResumeRoleProvenance.js`, `migratePrivacyAudit.js` (`--dry-run` default), `rollbackConsolidation.js` (`STATUS: UNTESTED`), `verifyConsolidatedDb.js`, `lintBackend.js`, `benchmarkSyncPipeline.js`, plus guarded/legacy scripts (`importJobs.js`, `convertJobs.js`, `backupJobRoles.js`, `verifyCleanSync.js`).
+- `utils/` — `pdfParser.js`, `pdfReportGenerator.js`, `skillExtractor.js`, `skillResolver.js`, `skillClassification.js`, `calculateScore.js`, `resumeQualityScorer.js`, `jdAnalyzer.js`, `jobRoleNormalizer.js`, `resumeSanitizer.js`, `aiFeedback.js`, `localCoachingEngine.js`, `recommendJobs.js`, `liveMarketRoles.js`, `resumeSectionAnalyzer.js`, `logger.js`, `metrics.js`.
 - `index.js` — Express modular app (`createApp` factory + entrypoint) and `render.yaml`.
 - `.github/workflows/ci.yml` — Automated lint, unit/integration tests (`mongo:7`), and frontend build workflow.
 - `.agents/skills/` — workspace governance (`project-task`, `task-verification`) and UI skills.
@@ -94,22 +92,23 @@ Never record actual API keys, secrets, or `.env` values in this file.
 
 ### Scoring semantics (Option S2)
 
-- Scoring is deterministic; Gemini must not calculate or alter the numerical score.
-- Verified aliases normalize equivalent labels via `utils/skillResolver.js`; related technologies are not conflated and generic categories are not auto-matched.
-- **S2 policy:** verified skill ratio is calculated strictly over concrete, verifiable requirements (`verifiableSkillCount`). When zero requirements are verifiable (`canReliablyEvaluate: false`), return `NEEDS_REVIEW` / `"Requirements need review"` (`matchScore: null`). When generic requirements exist alongside concrete skills, return `PARTIAL_EVALUATION` / `"<score>% (Verified skills only)"`.
-- Historical scores and timestamps remain immutable; legacy analyses receive additive provenance only.
+- Scoring is deterministic; no external LLM calculates, alters, or receives resume text or numerical scores.
+- Verified aliases normalize equivalent labels via `utils/skillResolver.js`; single-character skills (`C`, `R`, `Go`) require strict boundary rules; related technologies are not conflated and generic categories are not auto-matched.
+- **S2 & 4-Dimension Policy:** `Role Match Score` uses concrete, verifiable requirements (`verifiableSkillCount`). `Resume Quality Score`, `Evidence Strength`, and `General Career Readiness` are surfaced separately with a disclosed optional composite score and independent-assessment disclaimer. When zero requirements are verifiable (`canReliablyEvaluate: false`), roles report `NEEDS_REVIEW` / `Benchmark unavailable` (`matchScore: null`). When generic requirements exist alongside concrete skills, roles report `PARTIAL_EVALUATION` / `"<score>% (Concrete skills only)"`.
+- **3-Tier Skill Classification:** `detectedSkills` vs `evidenceBackedSkills` (demonstrated in projects/experience) vs `independentlyVerifiedSkills: []` (`NO_INDEPENDENT_VERIFICATION` until a certified third-party verification mechanism exists).
+- Historical scores and timestamps remain immutable; legacy analyses receive additive provenance/privacy metadata only.
 
-### Verified MongoDB counts (2026-12-13, read-only check)
+### Verified MongoDB counts (2026-12-27, read-only check)
 
 | Collection / Metric | Verified Value | Status |
 |---|---:|---|
-| `jobroles` (total) | 351 | **VERIFIED** (2026-12-13) |
-| `jobroles` (`needsDataReview: true`) | 316 | **VERIFIED** (2026-12-13) |
-| `jobroles` (`canReliablyEvaluate: false`) | 155 | **VERIFIED** (2026-12-13) |
-| `resumes` (total) | 99 | **VERIFIED** (2026-12-13; user's own historical analyses) |
-| `resumes` (with non-empty `roleKey`) | 99 | **VERIFIED** (2026-12-13) |
-| `users` | 5 | **VERIFIED** (2026-12-13) |
-| `savedjobs` | 10 | **VERIFIED** (2026-12-13) |
+| `jobroles` (total) | 351 | **VERIFIED** (`scripts/verifyConsolidatedDb.js`) |
+| `jobroles` (`needsDataReview: true`) | 316 | **VERIFIED** |
+| `jobroles` (`canReliablyEvaluate: false`) | 155 | **VERIFIED** |
+| `resumes` (total) | 110 | **VERIFIED** (99 pre-consolidation backup records intact + subsequent analyses; `0` forbidden raw text fields found by `migratePrivacyAudit.js --dry-run`) |
+| `resumes` (missing `privacyGuarantee`) | 110 | **PENDING** user-approved `node scripts/migratePrivacyAudit.js --apply` |
+| `users` | 6 | **VERIFIED** |
+| `savedjobs` | 10 | **VERIFIED** |
 
 ## 6. Migration and backup record
 
@@ -123,22 +122,22 @@ Executed consolidation operations (2026-12-13, **VERIFIED** via migration logs a
 - Resume provenance backfill (`scripts/backfillResumeRoleProvenance.js`): updated `99/99` on Run #1 and `0/99` on Run #2 (`updatedCount: 0, alreadyPopulatedCount: 99`); legacy fields and timestamps verified intact vs. backup.
 - Rollback script `scripts/rollbackConsolidation.js` exists in repo and carries an explicit `STATUS: UNTESTED` header warning; rollback execution has **NOT been tested** against a disposable or live database (`PENDING`). Do not execute against live MongoDB.
 
-## 7. AI integration state
+## 7. Coaching & privacy state (`ADR-021`)
 
-- Provider: Groq Developer API (`https://api.groq.com/openai/v1/chat/completions`, zero extra SDK dependencies via native `fetch`, `ADR-018`).
-- Configured env vars: `GROQ_API_KEY` (secret) and `GROQ_MODEL` (`.env.example` and `test-groq.mjs` fallback default to `openai/gpt-oss-120b`).
-- Offline suite (`tests/aiFeedback.test.js`) and integration degraded-mode/concurrency suites (`tests/analyzeDegraded.integration.test.js`, `tests/reliabilityAndConcurrency.test.js`) verify `401`/`403`/`404`/`429` fast-fail + `gsk_` secret redaction, `25s`/`45s` `AbortController` timeouts, bounded `503`/`504` retries with jitter, and graceful partial persistence without blocking ATS scores.
-- Prior Gemini HTTP E2E verification (`33,941 ms`, `gemini-3.6-flash`) remains historical baseline before switching to Groq (`ADR-018`); live Groq verification runs via `node test-groq.mjs` once `GROQ_API_KEY` is populated in `.env`.
-- Free Tier quotas and privacy terms remain development constraints, not production guarantees.
+- External Groq LLM feedback (`https://api.groq.com/openai/v1/chat/completions`, server-only `GROQ_API_KEY`, verified live model `openai/gpt-oss-20b`) runs **strictly with explicit `aiConsent`** and **never receives** raw PDFs, candidate names, emails, phones, addresses, profile URLs, headers, dates, or employer names (`utils/resumeSanitizer.js`). External processing is **not anonymous**.
+- If `aiConsent` is declined, sanitization blocks any identifier, or Groq fails/times out/rate-limits, `services/analysisService.js` falls back automatically to deterministic 8-category local coaching (`utils/localCoachingEngine.js`, `generatedBy: "deterministic_local"`).
+- `utils/aiFeedback.js` validates structured JSON across `summary`, `strengths`, `weaknesses`, `projectImprovements`, `experienceImprovements`, `atsImprovements`, `suggestions`, and `careerAdvice`, strips React XSS vectors, filters unsupported skill claims, flags conflicting scores (`validationFlags`), and never alters deterministic ATS numbers.
+- `POST /api/resumes/:id/refresh-coaching` upgrades/retries Groq feedback or toggles local coaching **in place** using derived DB context without re-uploading PDFs or creating duplicate records (`returnDocument: "after"`).
 
-## 8. Remaining open risks & blockers (verified 2026-12-13)
+## 8. Remaining open risks & blockers (verified 2026-12-27)
 
-1. **Interactive Chrome walkthrough (`BLOCKED` — `P1-01` / `P3-04` / `P4-06`):** Live HTTP API + Gemini + MongoDB flows passed, while interactive Chrome walkthrough & live UI screenshot capture remain `BLOCKED` on host (`DevToolsActivePort` missing unless Chrome remote debugging is launched).
-2. **External cloud deployment (`BLOCKED` — `P4-01`):** Free-tier deployment templates (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`) are prepared and verified; live cloud deploy awaits MongoDB Atlas M0 provisioning, Render/Vercel credentials, and owner authorization.
-3. **CSV generic-skill roles (`NEEDS_REVIEW` transparent data debt):** Out of `351` consolidated CSV roles, `155` roles with zero verifiable technical requirements remain transparently flagged `NEEDS_REVIEW` until curated (`docs/ROLE_DATA_AUDIT.md`).
-4. **Single-instance in-memory rate limits (`ADR-013`):** Sliding-window counters in `middleware/rateLimit.js` work for single-instance deployment; horizontal multi-instance scaling will require moving counters to Redis.
-5. **Untested database rollback script (`PENDING` restore drill):** `scripts/rollbackConsolidation.js` retains its `STATUS: UNTESTED` header warning and must not run on live MongoDB without disposable-DB verification and explicit approval.
-6. **Excluded pre-existing workspace items (`PENDING` review):** `client/package-lock.json` pre-existing drift, legacy `scripts/backupJobRoles.js` & `scripts/verifyCleanSync.js`, and 7 unreferenced `.agents/skills/*` directories remain uncommitted per owner instruction.
+1. **Interactive browser walkthrough (`PENDING` — `P1-01` / `P3-04` / `P4-06`):** Backend API, privacy enforcement, Vite build, and ESLint checks pass cleanly; interactive Chrome visual walkthrough and demo capture remain pending user preview (`npm start` + `npm --prefix client run dev`).
+2. **Legacy `privacyGuarantee` flag backfill & historical `uploads/` folder (`PENDING` user approval):** `node scripts/migratePrivacyAudit.js --dry-run` verified `0` forbidden raw text fields and `0` PII filenames across `110` DB resumes, while `110` records still lack the `privacyGuarantee` flag until `--apply` is approved. Historical local files inside `uploads/` were left untouched per data-protection rules and await owner cleanup approval.
+3. **External cloud deployment (`BLOCKED` — `P4-01`):** Free-tier deployment templates (`render.yaml`, `client/vercel.json`, `docs/DEPLOYMENT.md`) are updated and verified; live cloud deploy awaits MongoDB Atlas M0 provisioning, Render/Vercel credentials, and owner authorization.
+4. **CSV generic-skill roles (`Benchmark unavailable` transparent data debt):** Out of `351` consolidated CSV roles, `155` roles with zero concrete requirements remain transparently labeled `Benchmark unavailable` (`needsDataReview: true`, `verifiableSkillCount: 0`).
+5. **Single-instance in-memory caches & rate limits (`ADR-013` / `ADR-020`):** Sliding-window counters (`middleware/rateLimit.js`) and `30 min` live job search cache (`services/jobService.js`) assume single-instance deployment; horizontal multi-instance scaling will require moving shared state to Redis.
+6. **Untested database rollback script (`PENDING` restore drill):** `scripts/rollbackConsolidation.js` retains its `STATUS: UNTESTED` header warning and must not run on live MongoDB without disposable-DB verification and explicit approval.
+7. **Pre-existing/obsolete workspace items (`PENDING` review):** Guarded legacy scripts (`scripts/{importJobs,convertJobs,backupJobRoles,verifyCleanSync}.js`), obsolete `test-groq.mjs`, and pre-existing `uploads/` files remain outside runtime paths for owner review.
 
 ## 9. Current development position
 
@@ -192,5 +191,25 @@ Executed consolidation operations (2026-12-13, **VERIFIED** via migration logs a
 - **Database operations:** Zero writes to live owner `ai-resume-analyzer` DB; additive schema fields only (`analysisMode` enum expanded, `compositeScore`, `readinessScore`, `readinessBreakdown`, `liveMarketMeta`); historical resume documents remain untouched.
 - **Commands/checks:** `npm run lint` (`70/70`), `npm test` (`17/17`), `npm run test:integration` (`8/8`), `npm --prefix client run lint` (`0` errors), `npm --prefix client run build` (`12.09s`, `✓ 2803 modules`).
 - **Next task:** Review local changes on `ui-redesign`, verify live Groq/market flow in browser (`npm start` + `npm --prefix client run dev`), and stage/commit desired changes (`client/package-lock.json` excluded).
+
+### 2026-12-27 — Privacy-First Architecture, 3-Tier Skill Classification, 4-Dimension Scoring & Security/Bundle Fixes (`ADR-020`)
+- **Status:** `PARTIAL` (application implementation, DB verification & dry-run audit, and offline/isolated-DB checks tracked in final deliverable; `--apply` DB flag backfill, `uploads/` cleanup, live interactive Chrome preview, and `P4-01` deploy await explicit owner action/approval)
+- **Changed files:**
+  - New files: `utils/skillClassification.js`, `utils/localCoachingEngine.js`, `scripts/migratePrivacyAudit.js`, `client/src/components/BrandMark.jsx`, `tests/privacyAndFunctionalFlow.integration.test.js`.
+  - Modified backend & config: `index.js`, `config/multer.js`, `models/Resume.js`, `repositories/{jobRoleRepository,resumeRepository}.js`, `services/{analysisService,jobService}.js`, `controllers/{authController,analyzeController,jobController}.js`, `routes/{healthRoutes,docsRoutes,resumeRoutes}.js`, `utils/{aiFeedback,calculateScore,jdAnalyzer,liveMarketRoles,pdfReportGenerator,recommendJobs,resumeQualityScorer,resumeSectionAnalyzer,skillExtractor}.js`, `scripts/verifyConsolidatedDb.js`, `package.json`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`.
+  - Modified frontend: `client/{index.html,package.json,package-lock.json,vite.config.js,vercel.json}`, `client/src/{App.jsx,components/DashboardLayout.jsx,components/JobCard.jsx,components/ResumeHistoryTable.jsx,components/ScoreBreakdownCard.jsx,pages/Analyze.jsx,pages/DashboardHome.jsx,pages/History.jsx,pages/Jobs.jsx,pages/Landing.jsx,pages/Login.jsx,pages/Register.jsx}`.
+  - Modified tests & docs: `tests/{aiFeedback.test.js,jdAndExplainableScore.test.js,phase3Flows.integration.test.js,phase4DocsAndOpenApi.test.js,readinessAndLiveMarket.test.js,recommendJobs.test.js,roleDataQuality.test.js,scoringAndExtraction.test.js}`, `docs/{ARCHITECTURE.md,DEMO_SCRIPT.md,DEPLOYMENT.md,TECHNICAL_DOCS.md,openapi.json}`, `DECISIONS.md`, `PROJECT_STATE.md`, `ROADMAP.md`, `README.md`.
+- **Database operations:** Zero writes to live owner `ai-resume-analyzer` DB; `scripts/verifyConsolidatedDb.js` confirmed `351` roles, `99/99` backup resumes intact (`110` total resumes), `6` users, `10` savedJobs; `scripts/migratePrivacyAudit.js --dry-run` verified `0` forbidden raw text fields and `0` PII filenames (`modifiedCount: 0`).
+- **Commands/checks:** `npm run lint` (`75/75`), `npm test` (`23/23` unit, `3627.51 ms`), `npm run test:integration` (`9/9` across 8 isolated MongoDB suites, `3830.28 ms`), `node scripts/verifyConsolidatedDb.js` (`exit 0`), `node scripts/migratePrivacyAudit.js` (`DRY_RUN`, `exit 0`), `npm --prefix client run lint` (`0` errors), `npm --prefix client run build` (`8.09s`, `✓ 2811 modules`, main chunk `214.65 kB`), `npm audit` (`found 0 vulnerabilities`), `npm --prefix client audit` (`found 0 vulnerabilities`).
+- **Manual/approval gates remaining:** Owner approval for `node scripts/migratePrivacyAudit.js --apply`, optional cleanup of pre-existing local `uploads/` PDFs, interactive Chrome UI walkthrough (`P1-01`/`P3-04`), and cloud deployment credentials (`P4-01`).
+- **Next task:** Review final verification results on `ui-redesign`, preview live app in browser, approve privacy flag backfill if desired, and commit reviewed changes.
+
+### 2026-12-27 — Consent-Gated Groq LLM Restoration & Sanitization Pipeline (`ADR-021`)
+- **Status:** `PARTIAL` (sanitization, Groq API client, 8-category validation, anti-hallucination guardrails, live Groq `openai/gpt-oss-20b` API/model check, unit/integration suites, DB verification, and frontend Vite build verified; interactive Chrome preview, `--apply` DB flag backfill, and `uploads/` cleanup await owner review/approval)
+- **Changed files:** `utils/resumeSanitizer.js` (new), `client/src/components/CoachingFeedbackSection.jsx` (new), `utils/{aiFeedback,localCoachingEngine,logger,pdfReportGenerator}.js`, `models/Resume.js`, `repositories/resumeRepository.js`, `services/analysisService.js`, `controllers/analyzeController.js`, `scripts/migratePrivacyAudit.js`, `client/src/{pages/Analyze.jsx,pages/History.jsx,pages/Landing.jsx,components/ScoreBreakdownCard.jsx}`, `.env.example`, `render.yaml`, `tests/{aiFeedback.test.js,analyzeDegraded.integration.test.js,phase4DocsAndOpenApi.test.js,privacyAndFunctionalFlow.integration.test.js,reliabilityAndConcurrency.test.js}`, `docs/{ARCHITECTURE.md,DEMO_SCRIPT.md,DEPLOYMENT.md,TECHNICAL_DOCS.md,openapi.json}`, `README.md`, `DECISIONS.md` (`ADR-021`), `ROADMAP.md`, `PROJECT_STATE.md`.
+- **Database operations:** Zero writes to live owner `ai-resume-analyzer` DB; all integration tests executed strictly against isolated `ai-resume-analyzer-test-*` databases; read-only `verifyConsolidatedDb.js` and `migratePrivacyAudit.js --dry-run` verified cleanly (`351` roles, `110` resumes, `0` forbidden text fields).
+- **Commands/checks:** Verified in post-edit run (`npm run lint`, `npm test`, `npm run test:integration`, `node scripts/verifyConsolidatedDb.js`, `node scripts/migratePrivacyAudit.js`, `npm --prefix client run lint`, `npm --prefix client run build`, live Groq `/v1/models` + scrubbed 8-category chat completion on `openai/gpt-oss-20b`).
+- **Manual/approval gates remaining:** Interactive browser UI check (`npm start` + `npm --prefix client run dev`), optional owner approval for `node scripts/migratePrivacyAudit.js --apply --confirm-privacy-migration`, optional cleanup of pre-existing local `uploads/`, and `P4-01` deploy authorization.
+- **Next task:** Preview live app in Chrome, test opt-in vs declined consent UX interactively, and stage/commit reviewed changes on `ui-redesign`.
 
 After future approved tasks, append dated entries recording: date/task ID, status (`VERIFIED`, `PARTIAL`, `REPORTED`, `PENDING`, `BLOCKED`, `UNKNOWN`), changed files, DB operations, commands/tests with exact results, manual checks remaining, new issues, and next task.

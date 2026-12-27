@@ -16,6 +16,27 @@ const ADZUNA_SEARCH_URL = "https://api.adzuna.com/v1/api/jobs/in/search/1";
 const REMOTIVE_SEARCH_URL = "https://remotive.com/api/remote-jobs";
 const MIN_TARGET_RESULTS = 8;
 const MAX_RETURNED_JOBS = 20;
+const LIVE_JOBS_CACHE_TTL_MS = 30 * 60 * 1000;
+const MAX_LIVE_JOBS_CACHE = 80;
+
+const liveJobsCache = new Map();
+
+function sanitizeExternalUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return "";
+    try {
+        const parsed = new URL(rawUrl.trim());
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            return parsed.href.slice(0, 1000);
+        }
+        return "";
+    } catch {
+        return "";
+    }
+}
+
+function clearLiveJobsCache() {
+    liveJobsCache.clear();
+}
 
 const AMBIGUOUS_SHORT_TOKENS = new Set(["c", "r", "go", "os", "ai", "ml", "ui", "ux", "cn", "db", "qa"]);
 const ACADEMIC_OR_BROAD_PHRASES = new Set([
@@ -94,8 +115,9 @@ function mapAdzunaPosting(job, fallbackLocation = "India") {
         location: (typeof job?.location?.display_name === "string" && job.location.display_name.trim()
             ? job.location.display_name.trim()
             : fallbackLocation).slice(0, 200),
-        link: (typeof job?.redirect_url === "string" ? job.redirect_url.trim() : "").slice(0, 1000),
-        description: stripHtmlTags(job?.description || "").slice(0, 600)
+        link: sanitizeExternalUrl(job?.redirect_url),
+        description: stripHtmlTags(job?.description || "").slice(0, 600),
+        source: "Adzuna"
     };
 }
 
@@ -108,8 +130,9 @@ function mapRemotivePosting(job) {
         location: (typeof job?.candidate_required_location === "string" && job.candidate_required_location.trim()
             ? job.candidate_required_location.trim()
             : "Remote").slice(0, 200),
-        link: (typeof job?.url === "string" ? job.url.trim() : "").slice(0, 1000),
-        description: stripHtmlTags(job?.description || "").slice(0, 600)
+        link: sanitizeExternalUrl(job?.url),
+        description: stripHtmlTags(job?.description || "").slice(0, 600),
+        source: "Remotive"
     };
 }
 
@@ -221,6 +244,10 @@ async function fetchExternalJobsForUser(userId, options = {}) {
             : "";
     const prioritizedRoleSkills = Array.isArray(topRole?.matchedSkills) ? topRole.matchedSkills : [];
 
+    const locationFilter = typeof options.location === "string" ? options.location.trim().slice(0, 80) : "";
+    const hasCustomTransport = typeof options.httpGet === "function";
+    const useCache = !hasCustomTransport && !options.bypassCache;
+
     const { highSignal, orderedSearchSkills, allClean } = selectSearchSkills(
         detectedSkills,
         prioritizedRoleSkills
@@ -229,14 +256,33 @@ async function fetchExternalJobsForUser(userId, options = {}) {
         return { status: 200, body: { jobs: [] } };
     }
 
+    const cacheSignature = JSON.stringify({
+        topRole: topRoleTitle.toLowerCase(),
+        skills: orderedSearchSkills.slice(0, 6).map((s) => s.toLowerCase()),
+        location: locationFilter.toLowerCase()
+    });
+    if (useCache) {
+        const cached = liveJobsCache.get(cacheSignature);
+        if (cached && cached.expiresAt > Date.now()) {
+            return {
+                status: 200,
+                body: {
+                    jobs: cached.jobs,
+                    ...(cached.jobs.length > 0 ? { meta: { ...cached.meta, cached: true } } : {})
+                }
+            };
+        }
+    }
+
     // Build progressive Adzuna attempts so multi-skill AND queries never collapse live listings to 0.
     const adzunaAttempts = [];
     const seenSignatures = new Set();
     const queueAttempt = (params) => {
-        const signature = JSON.stringify(params);
+        const withLoc = locationFilter ? { ...params, where: locationFilter } : params;
+        const signature = JSON.stringify(withLoc);
         if (!seenSignatures.has(signature)) {
             seenSignatures.add(signature);
-            adzunaAttempts.push(params);
+            adzunaAttempts.push(withLoc);
         }
     };
 
@@ -259,6 +305,7 @@ async function fetchExternalJobsForUser(userId, options = {}) {
 
     const collected = [];
     const seenKeys = new Set();
+    const providersUsed = new Set();
     let successfulResponses = 0;
     let lastError = null;
 
@@ -277,7 +324,8 @@ async function fetchExternalJobsForUser(userId, options = {}) {
             });
             successfulResponses++;
             const rawResults = Array.isArray(response?.data?.results) ? response.data.results : [];
-            appendUniqueJobs(collected, seenKeys, rawResults.map((job) => mapAdzunaPosting(job, "India")));
+            if (rawResults.length > 0) providersUsed.add("Adzuna");
+            appendUniqueJobs(collected, seenKeys, rawResults.map((job) => mapAdzunaPosting(job, locationFilter || "India")));
         } catch (err) {
             lastError = err;
             const status = err?.response?.status;
@@ -301,6 +349,7 @@ async function fetchExternalJobsForUser(userId, options = {}) {
                     timeout: 5000
                 });
                 const remotiveJobs = Array.isArray(remotiveRes?.data?.jobs) ? remotiveRes.data.jobs : [];
+                if (remotiveJobs.length > 0) providersUsed.add("Remotive");
                 appendUniqueJobs(collected, seenKeys, remotiveJobs.map(mapRemotivePosting));
             } catch {
                 // Keep empty list when optional fallback is unavailable
@@ -313,8 +362,33 @@ async function fetchExternalJobsForUser(userId, options = {}) {
         ...(topRoleTitle ? [topRoleTitle] : [])
     ];
     const rankedJobs = rankPostingsBySkills(collected, detectedSkills, titleHintTerms);
+    const meta = rankedJobs.length > 0
+        ? {
+            dataLabel: "Live market data",
+            providers: Array.from(providersUsed),
+            retrievedAt: new Date().toISOString(),
+            cached: false
+        }
+        : null;
 
-    return { status: 200, body: { jobs: rankedJobs } };
+    if (useCache && rankedJobs.length > 0) {
+        if (liveJobsCache.size >= MAX_LIVE_JOBS_CACHE) {
+            const oldest = liveJobsCache.keys().next().value;
+            liveJobsCache.delete(oldest);
+        }
+        liveJobsCache.set(cacheSignature, {
+            jobs: rankedJobs,
+            meta,
+            expiresAt: Date.now() + LIVE_JOBS_CACHE_TTL_MS
+        });
+    }
+
+    return {
+        status: 200,
+        body: rankedJobs.length > 0
+            ? { jobs: rankedJobs, meta }
+            : { jobs: [] }
+    };
 }
 
 module.exports = {
@@ -323,5 +397,7 @@ module.exports = {
     getRecommendationsForUser,
     fetchExternalJobsForUser,
     selectSearchSkills,
-    rankPostingsBySkills
+    rankPostingsBySkills,
+    sanitizeExternalUrl,
+    clearLiveJobsCache
 };

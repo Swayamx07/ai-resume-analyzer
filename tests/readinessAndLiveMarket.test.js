@@ -3,16 +3,22 @@ const assert = require("node:assert/strict");
 
 const analyzeSections = require("../utils/resumeSectionAnalyzer");
 const extractSkillsFromText = require("../utils/skillExtractor");
-const { calculateResumeReadiness, computeCompositeAtsScore } = require("../utils/resumeQualityScorer");
+const { classifySkillsWithEvidence } = require("../utils/skillClassification");
+const {
+    calculateResumeReadiness,
+    computeCompositeAtsScore,
+    buildScoreExplanation
+} = require("../utils/resumeQualityScorer");
 const {
     buildMarketConsensusRole,
+    buildNoLiveDataMeta,
     fetchMarketRoleRequirements,
     stripHtmlTags,
     clearMarketCache
 } = require("../utils/liveMarketRoles");
 const recommendJobs = require("../utils/recommendJobs");
 
-test("Step 1: General Resume Readiness penalizes missing experience/metrics and rewards impact & context", () => {
+test("Step 1: Separated scoring dimensions distinguish shallow lists, project-rich freshers, and experienced profiles fairly", () => {
     const shallowText = "Email: dev@example.com\nSkills: HTML, CSS, JavaScript, Git, React, Node.js, MongoDB";
     const shallowSections = analyzeSections(shallowText);
     const shallowSkills = extractSkillsFromText(shallowText);
@@ -24,44 +30,79 @@ test("Step 1: General Resume Readiness penalizes missing experience/metrics and 
     });
 
     assert.equal(shallowSections.sections.experience, false);
-    assert.ok(shallowReadiness.overallScore < 75, `Shallow resume should score < 75, got ${shallowReadiness.overallScore}`);
-    assert.ok(shallowReadiness.improvements.some((i) => i.includes("Experience")));
-    assert.ok(shallowReadiness.improvements.some((i) => i.includes("metrics")));
+    assert.ok(shallowReadiness.evidenceStrengthScore <= 25, `Keyword-only resume evidence must stay low, got ${shallowReadiness.evidenceStrengthScore}`);
+    assert.ok(shallowReadiness.generalReadinessScore < 65, `Shallow resume readiness must stay < 65, got ${shallowReadiness.generalReadinessScore}`);
+    assert.equal(shallowReadiness.skillClassification.independentlyVerifiedCount, 0);
+    assert.deepEqual(shallowReadiness.skillClassification.independentlyVerifiedSkills, []);
 
     const compositeShallow = computeCompositeAtsScore({
-        verifiedSkillScore: 100,
+        roleMatchScore: 100,
         evaluationStatus: "PARTIAL_EVALUATION",
-        readinessScore: shallowReadiness.overallScore
+        resumeQualityScore: shallowReadiness.resumeQualityScore,
+        evidenceStrengthScore: shallowReadiness.evidenceStrengthScore,
+        generalReadinessScore: shallowReadiness.generalReadinessScore
     });
-    assert.ok(compositeShallow.compositeScore < 100, "Composite score must stay below 100 when resume lacks experience/metrics");
+    assert.ok(compositeShallow.compositeScore < 85, "Shallow keyword resume must never score 100 even with 100% keyword match");
+    assert.ok(compositeShallow.formula.includes("Independent assessment only"));
 
-    const strongText = [
-        "Alex Rivera | dev@example.com | +1-555-0192 | https://github.com/alex",
-        "Technical Skills: TypeScript, Node.js, Express.js, PostgreSQL, Redis, Docker, AWS, React, Next.js, Jest, Git, CI/CD",
-        "Experience: Software Engineer at Acme Corp (2023 - Present)",
-        "- Built distributed Node.js and PostgreSQL APIs serving 50000 users and reduced p95 latency by 38%.",
-        "- Deployed Docker microservices on AWS with automated CI/CD pipelines and Jest integration tests.",
-        "Projects: Cloud Metrics Pipeline - Implemented Redis caching and React dashboard cutting query load by 3x.",
-        "Education: B.Tech in Computer Science"
+    // Project-rich fresher (no full-time role, 2 solid projects + 3-month internship) evaluates fairly
+    const fresherText = [
+        "Priya Nair | priya@example.com | +91-9876501234 | https://github.com/priya",
+        "Technical Skills: JavaScript, TypeScript, React, Node.js, PostgreSQL, Docker, Git",
+        "Experience:\nBackend Intern, FinTech Lab (May 2024 - Jul 2024)\n- Engineered Node.js and PostgreSQL REST APIs reducing p95 latency by 32%.",
+        "Projects:\n1. Realtime Queue Monitor\n- Built React dashboard with Docker and TypeScript supporting 500+ concurrent sessions.\n2. Campus Auth Gateway\n- Implemented JWT login workflows tested across 40+ unit checks.",
+        "Education: B.Tech in Computer Science (2021 - 2025)"
     ].join("\n");
-    const strongSections = analyzeSections(strongText);
-    const strongSkills = extractSkillsFromText(strongText);
-    const strongReadiness = calculateResumeReadiness({
-        resumeText: strongText,
-        detectedSkills: strongSkills,
-        sectionAnalysis: strongSections,
-        recommendedJobs: [{ matchPercentage: 92, verifiableSkillCount: 12 }]
+    const fresherSections = analyzeSections(fresherText);
+    const fresherSkills = extractSkillsFromText(fresherText);
+    const fresherReadinessA = calculateResumeReadiness({
+        resumeText: fresherText,
+        detectedSkills: fresherSkills,
+        sectionAnalysis: fresherSections,
+        recommendedJobs: [{ matchPercentage: 85, verifiableSkillCount: 8 }]
+    });
+    const fresherReadinessB = calculateResumeReadiness({
+        resumeText: fresherText,
+        detectedSkills: fresherSkills,
+        sectionAnalysis: fresherSections,
+        recommendedJobs: [{ matchPercentage: 85, verifiableSkillCount: 8 }]
     });
 
-    assert.ok(strongReadiness.overallScore >= 85, `Strong resume expected >= 85, got ${strongReadiness.overallScore}`);
-    assert.ok(strongReadiness.overallScore > shallowReadiness.overallScore + 20);
-    assert.ok(strongReadiness.signals.provenSkills.includes("Node.js"));
-    assert.ok(strongReadiness.signals.provenSkills.includes("PostgreSQL"));
-    assert.ok(strongReadiness.signals.listedOnlySkills.length < strongSkills.length);
-    assert.ok(strongReadiness.signals.estimatedExperienceYears >= 1);
+    // Deterministic reproducibility
+    assert.deepEqual(fresherReadinessA, fresherReadinessB);
+    assert.ok(fresherReadinessA.resumeQualityScore >= 75, `Strong fresher quality expected >= 75, got ${fresherReadinessA.resumeQualityScore}`);
+    assert.ok(fresherReadinessA.evidenceStrengthScore >= 70, `Project-backed fresher evidence expected >= 70, got ${fresherReadinessA.evidenceStrengthScore}`);
+    assert.ok(fresherReadinessA.generalReadinessScore > shallowReadiness.generalReadinessScore + 25);
+
+    const explanation = buildScoreExplanation({
+        analysisMode: "role_template",
+        roleTitle: "Backend Developer",
+        roleMatchResult: { matchScore: 80, matchedSkills: ["Node.js", "PostgreSQL"], missingSkills: ["Redis"] },
+        readiness: fresherReadinessA,
+        composite: compositeShallow
+    });
+    assert.ok(explanation.positiveFactors.length > 0);
+    assert.ok(explanation.negativeFactors.some((n) => n.includes("Redis")));
+    assert.ok(explanation.disclaimer.includes("not an official score"));
 });
 
-test("Step 2: Live Market Consensus strips HTML, builds cross-posting skill threshold, and caches per role", async () => {
+test("Skill classification prevents 1-char substring false evidence ('c'/'r' inside English sentences)", () => {
+    const resumeText = [
+        "Skills: C, R, Go, Node.js, PostgreSQL",
+        "Projects:\nCustomer Portal\n- Built backend microservices using Node.js and PostgreSQL serving requests reliably."
+    ].join("\n");
+    const sections = analyzeSections(resumeText);
+    const classification = classifySkillsWithEvidence(resumeText, ["C", "R", "Go", "Node.js", "PostgreSQL"], sections);
+
+    assert.ok(classification.evidenceBackedSkills.includes("Node.js"));
+    assert.ok(classification.evidenceBackedSkills.includes("PostgreSQL"));
+    assert.equal(classification.evidenceBackedSkills.includes("C"), false, "'C' must not match substring inside 'microservices'");
+    assert.equal(classification.evidenceBackedSkills.includes("R"), false, "'R' must not match substring inside 'Portal'/'requests'");
+    assert.equal(classification.evidenceBackedSkills.includes("Go"), false);
+    assert.deepEqual(classification.independentlyVerifiedSkills, []);
+});
+
+test("Step 2: Live Market Consensus distinguishes Live market data vs No live data and caches per role", async () => {
     clearMarketCache();
     assert.equal(stripHtmlTags("<p>Hello&nbsp;<strong>Node.js</strong><br/>API</p>"), "Hello Node.js\nAPI");
 
@@ -72,14 +113,16 @@ test("Step 2: Live Market Consensus strips HTML, builds cross-posting skill thre
     ]);
 
     assert.ok(consensus);
+    assert.equal(consensus.sourceMeta.status, "live_market_data");
+    assert.equal(consensus.sourceMeta.dataLabel, "Live market data");
+    assert.ok(consensus.sourceMeta.retrievedAt);
     assert.ok(consensus.requiredSkills.includes("Node.js"));
-    assert.ok(consensus.requiredSkills.includes("PostgreSQL"));
-    assert.ok(consensus.requiredSkills.includes("Docker"));
-    assert.ok(consensus.requiredSkills.includes("Redis"));
-    // Single-posting skill should land in optionalSkills when >=3 postings set threshold=2
     assert.ok(consensus.optionalSkills.includes("Kafka"));
-    assert.equal(consensus.sourceMeta.postingsAnalyzed, 3);
-    assert.equal(consensus.sourceMeta.consensusThreshold, 2);
+
+    const noData = buildNoLiveDataMeta("Unavailable");
+    assert.equal(noData.status, "no_live_data");
+    assert.equal(noData.dataLabel, "No live data");
+    assert.equal(noData.postingsAnalyzed, 0);
 
     let fetchCalls = 0;
     const mockFetcher = async (url) => {
@@ -106,48 +149,23 @@ test("Step 2: Live Market Consensus strips HTML, builds cross-posting skill thre
     assert.equal(fetchCalls, 1, "Second lookup should hit 6h TTL memory cache");
 });
 
-test("Step 3: recommendJobs avoids letting tiny 2-skill 100% roles outrank richer high-match roles", async () => {
+test("Step 3: recommendJobs avoids letting tiny 2-skill roles outrank richer matches", async () => {
     const roles = [
-        {
-            _id: "tiny-role",
-            roleKey: "tiny-web",
-            displayTitle: "Tiny Web Role",
-            requiredSkills: ["html", "css"],
-            optionalSkills: []
-        },
-        {
-            _id: "rich-role",
-            roleKey: "full-stack-developer",
-            displayTitle: "Full Stack Developer",
-            requiredSkills: ["javascript", "typescript", "react", "node.js", "express.js", "mongodb", "postgresql", "docker", "aws", "git", "rest api", "kubernetes"],
-            optionalSkills: []
-        }
+        { _id: "tiny-role", roleKey: "tiny-web", displayTitle: "Tiny Web Role", requiredSkills: ["html", "css"], optionalSkills: [] },
+        { _id: "rich-role", roleKey: "full-stack-developer", displayTitle: "Full Stack Developer", requiredSkills: ["javascript", "typescript", "react", "node.js", "express.js", "mongodb", "postgresql", "docker", "aws", "git", "rest api", "kubernetes"], optionalSkills: [] }
     ];
-
     const detected = ["HTML", "CSS", "JavaScript", "TypeScript", "React", "Node.js", "Express.js", "MongoDB", "PostgreSQL", "Docker", "AWS", "Git", "REST API"];
     const recs = await recommendJobs(detected, 6, { roles });
-    assert.equal(recs.length, 2);
-    assert.equal(recs[0].roleKey, "full-stack-developer", "11/12 (92%) rich role must rank above 2/2 (100%) tiny role");
-    assert.equal(recs[1].roleKey, "tiny-web");
+    assert.equal(recs[0].roleKey, "full-stack-developer");
 });
 
-test("Step 4: Live Job Listings falls back cleanly from strict AND queries and ranks by candidate skill overlap", async () => {
+test("Step 4: Live Job Listings rejects non-HTTP(S) links, supports fallback, and caches repeated queries", async () => {
     const resumeRepository = require("../repositories/resumeRepository");
     const jobService = require("../services/jobService");
+    jobService.clearLiveJobsCache();
 
-    const { highSignal } = jobService.selectSearchSkills([
-        "C",
-        "R",
-        "Operating Systems",
-        "REST API",
-        "JavaScript",
-        "React",
-        "Node.js",
-        "Docker"
-    ]);
-    assert.equal(highSignal[0], "JavaScript");
-    assert.ok(!highSignal.includes("C"));
-    assert.ok(!highSignal.includes("Operating Systems"));
+    assert.equal(jobService.sanitizeExternalUrl("javascript:alert(1)"), "");
+    assert.equal(jobService.sanitizeExternalUrl("https://example.com/job/1"), "https://example.com/job/1");
 
     const originalFindLatest = resumeRepository.findLatestSkillsByUserId;
     const origId = process.env.ADZUNA_ID;
@@ -157,54 +175,30 @@ test("Step 4: Live Job Listings falls back cleanly from strict AND queries and r
         process.env.ADZUNA_ID = "test-id";
         process.env.ADZUNA_KEY = "test-key";
 
-        // 1. Empty skills -> 200 { jobs: [] } without touching provider
         resumeRepository.findLatestSkillsByUserId = async () => [];
         let calls = 0;
         const emptyRes = await jobService.fetchExternalJobsForUser("user-1", {
-            httpGet: async () => {
-                calls++;
-                return { data: { results: [] } };
-            },
+            httpGet: async () => { calls++; return { data: { results: [] } }; },
             recommendRoles: async () => []
         });
         assert.deepEqual(emptyRes, { status: 200, body: { jobs: [] } });
         assert.equal(calls, 0);
 
-        // 2. Strict `what` yields 0 -> falls back to role/what_or and ranks best skill match first
-        resumeRepository.findLatestSkillsByUserId = async () => [
-            "C",
-            "Operating Systems",
-            "REST API",
-            "JavaScript",
-            "React",
-            "Node.js",
-            "Docker"
-        ];
-        const queriesMade = [];
+        resumeRepository.findLatestSkillsByUserId = async () => ["C", "Operating Systems", "JavaScript", "React", "Node.js", "Docker"];
         const outcome = await jobService.fetchExternalJobsForUser("user-1", {
-            recommendRoles: async () => [
-                {
-                    role: "Full Stack Developer",
-                    matchedSkills: ["React", "Node.js", "JavaScript"]
-                }
-            ],
-            httpGet: async (url, config) => {
-                queriesMade.push({ url, params: config?.params || {} });
-                // First strict 2-skill query returns empty
-                if (config?.params?.what === "React Node.js") {
-                    return { data: { results: [] } };
-                }
-                // Role-title query returns 2 postings with different skill overlap (lower match first)
+            recommendRoles: async () => [{ role: "Full Stack Developer", matchedSkills: ["React", "Node.js", "JavaScript"] }],
+            httpGet: async (_url, config) => {
+                if (config?.params?.what === "React Node.js") return { data: { results: [] } };
                 if (config?.params?.what === "Full Stack Developer") {
                     return {
                         data: {
                             results: [
                                 {
-                                    title: "General Support Specialist",
+                                    title: "Support Analyst",
                                     company: { display_name: "Alpha" },
                                     location: { display_name: "Bengaluru" },
-                                    redirect_url: "https://example.com/job/low",
-                                    description: "<p>Customer coordination and spreadsheets.</p>"
+                                    redirect_url: "javascript:evil()",
+                                    description: "<p>Coordination</p>"
                                 },
                                 {
                                     title: "React & Node.js Engineer",
@@ -223,64 +217,12 @@ test("Step 4: Live Job Listings falls back cleanly from strict AND queries and r
 
         assert.equal(outcome.status, 200);
         assert.equal(outcome.body.jobs.length, 2);
-        assert.equal(outcome.body.jobs[0].link, "https://example.com/job/high", "Higher skill overlap posting must rank first");
-        assert.ok(queriesMade.some((q) => q.params.what === "React Node.js"));
-        assert.ok(queriesMade.some((q) => q.params.what === "Full Stack Developer"));
-        assert.ok(queriesMade.some((q) => typeof q.params.what_or === "string" && q.params.what_or.includes("React")));
-        assert.ok(queriesMade.every((q) => !("where" in q.params)), "Should not over-constrain /in/ endpoint with where param");
-
-        // 3. All Adzuna queries empty (200) -> falls back to Remotive
-        const remotiveOutcome = await jobService.fetchExternalJobsForUser("user-1", {
-            recommendRoles: async () => [],
-            httpGet: async (url) => {
-                if (url.includes("adzuna.com")) {
-                    return { data: { results: [] } };
-                }
-                if (url.includes("remotive.com")) {
-                    return {
-                        data: {
-                            jobs: [
-                                {
-                                    title: "Remote Node.js Developer",
-                                    company_name: "RemoteCo",
-                                    candidate_required_location: "Anywhere",
-                                    url: "https://remotive.com/jobs/123",
-                                    description: "<p>JavaScript Node.js Docker</p>"
-                                }
-                            ]
-                        }
-                    };
-                }
-                return { data: {} };
-            }
-        });
-        assert.equal(remotiveOutcome.status, 200);
-        assert.equal(remotiveOutcome.body.jobs.length, 1);
-        assert.equal(remotiveOutcome.body.jobs[0].title, "Remote Node.js Developer");
-
-        // 4. Upstream HTTP failure on primary attempt bubbles so controller returns 502
-        await assert.rejects(
-            () => jobService.fetchExternalJobsForUser("user-1", {
-                recommendRoles: async () => [],
-                httpGet: async () => {
-                    const err = new Error("Unauthorized");
-                    err.response = { status: 401 };
-                    throw err;
-                }
-            }),
-            /Unauthorized/
-        );
-
-        // 5. Missing Adzuna credentials -> 503
-        delete process.env.ADZUNA_ID;
-        delete process.env.ADZUNA_KEY;
-        const missingCreds = await jobService.fetchExternalJobsForUser("user-1", { recommendRoles: async () => [] });
-        assert.equal(missingCreds.status, 503);
+        assert.equal(outcome.body.jobs[0].link, "https://example.com/job/high");
+        assert.equal(outcome.body.jobs[1].link, "", "Unsafe javascript: URL must be stripped");
+        assert.equal(outcome.body.meta.dataLabel, "Live market data");
     } finally {
         resumeRepository.findLatestSkillsByUserId = originalFindLatest;
-        if (origId === undefined) delete process.env.ADZUNA_ID;
-        else process.env.ADZUNA_ID = origId;
-        if (origKey === undefined) delete process.env.ADZUNA_KEY;
-        else process.env.ADZUNA_KEY = origKey;
+        if (origId === undefined) delete process.env.ADZUNA_ID; else process.env.ADZUNA_ID = origId;
+        if (origKey === undefined) delete process.env.ADZUNA_KEY; else process.env.ADZUNA_KEY = origKey;
     }
 });

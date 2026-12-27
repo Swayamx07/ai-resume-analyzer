@@ -6,20 +6,20 @@ const skillsMap = require("../data/skillsMap");
  * "international", "api" duplicated inside "REST API", or bare "ui"/"ai"/"ml"/"cn").
  */
 const CONTEXTUAL_PATTERNS = [
-    // C Programming Language
+    // C Programming Language (strict boundary: never match Objective-C, USB-C, C++, C#, C-DAC, Option C, Grade C)
     {
         skill: "C",
-        pattern: /(?:\b(?:ansi\s+c|embedded\s+c|c\s+(?:language|programming|developer|compiler))\b|\b(?:c\s*[\/,]\s*c\+\+|c\+\+\s*[\/,]\s*c)(?![a-zA-Z0-9])|\b(?:c\s*[\/,]\s*(?:c#|java|python|rust))\b|\b(?:languages?|skills?|technologies?)\s*:[^.\n]*\b(c)\b)/i
+        pattern: /(?:\b(?:ansi\s+c|embedded\s+c|c\s+(?:language|programming|developer|compiler))\b|(?<![a-z0-9-])\b(?:c\s*[\/,]\s*c\+\+|c\+\+\s*[\/,]\s*c)(?![a-zA-Z0-9+#])|(?<![a-z0-9-])(?<!\b(?:option|grade|vitamin|series|part|appendix|section)\s)\bc\s*[\/,]\s*(?:c#|java|python|rust|go|sql)\b|(?:c\+\+|java|python|rust|go)\s*[\/,]\s*(?<!\b(?:option|grade|vitamin|series|part|appendix|section)\s)\bc\b(?=$|\s|,|;|\.|\))(?![\s-]?dac|\+\+|#)|(?<![a-z0-9-])\b(?:languages?|skills?|technologies?|proficient\s+in)\s*:[^.\n]*(?<![a-z0-9-])(?<!\b(?:option|grade|vitamin|series|part|appendix|section)\s)\b(c)\b(?![\s-]?dac|\+\+|#))/i
     },
-    // R Programming Language
+    // R Programming Language (never match R&D, Mr., HR)
     {
         skill: "R",
-        pattern: /(?:\b(?:r\s+(?:programming|language|script|studio|developer))\b|\b(?:r\s*[\/,]\s*(?:python|sas|matlab|spss)|(?:python|sas|matlab|spss)\s*[\/,]\s*r)\b|\b(?:languages?|skills?)\s*:[^.\n]*\b(r)\b)/i
+        pattern: /(?:\b(?:r\s+(?:programming|language|script|developer)|rstudio|r\s+studio)\b|(?<![a-z0-9&-])\br\s*[\/,]\s*(?:python|sas|matlab|spss)\b|(?<![a-z0-9&-])\b(?:python|sas|matlab|spss)\s*[\/,]\s*r(?=$|\s|,|;|\.|\))(?![a-z0-9&])|(?<![a-z0-9&-])\b(?:languages?|skills?)\s*:[^.\n]*(?<![a-z0-9&-])\b(r)\b(?!\s*&|\s*-))/i
     },
-    // Go / Golang
+    // Go / Golang (reject bare English 'go')
     {
         skill: "Go",
-        pattern: /(?:\b(?:golang|go\s+(?:language|lang|programming|developer|backend|microservices?))\b|\b(?:go\s*[\/,]\s*(?:python|rust|c\+\+|java)|(?:python|rust|c\+\+|java)\s*[\/,]\s*go)\b)/i
+        pattern: /(?:\b(?:golang|go\s+(?:language|lang|programming|developer|backend|microservices?))\b|\b(?:go\s*[\/,]\s*(?:python|rust|c\+\+|java|typescript)|(?:python|rust|c\+\+|java|typescript)\s*[\/,]\s*go)\b|(?:\b(?:languages?|skills?|technologies?)\s*:[^.\n]*(?:,\s*|\|\s*)(go)(?=\s*(?:,|\||$))))/i
     },
     // Next.js (reject bare English 'next')
     {

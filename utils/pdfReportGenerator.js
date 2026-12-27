@@ -148,18 +148,36 @@ function generateResumePdfReport(resumeDoc) {
         pushText(`Target Job Description Excerpt: ${resumeDoc.targetDescription.slice(0, 600)}`);
     }
 
-    pushHeading("Deterministic ATS Score Breakdown (Option S2)");
-    const scoreText = resumeDoc.scoreDisplay || (resumeDoc.matchScore !== null && resumeDoc.matchScore !== undefined ? `${resumeDoc.matchScore}%` : "Requirements need review");
-    pushText(`Verified Match Score: ${scoreText}`, true);
+    pushHeading("Deterministic ATS Dimensions & Privacy");
+    const isReviewOnly =
+        resumeDoc.evaluationStatus === "NEEDS_REVIEW" ||
+        resumeDoc.canReliablyEvaluate === false ||
+        resumeDoc.matchScore === null ||
+        resumeDoc.matchScore === undefined;
+    const scoreText = resumeDoc.scoreDisplay || (!isReviewOnly ? `${resumeDoc.matchScore}%` : "Benchmark unavailable");
+    if (resumeDoc.analysisMode === "general_audit") {
+        pushText("Role Match Score: N/A (General Career Readiness Audit)", true);
+    } else {
+        pushText(`Role Match Score: ${scoreText}`, true);
+    }
+    if (typeof resumeDoc.resumeQualityScore === "number") {
+        pushText(`Resume Quality Score: ${resumeDoc.resumeQualityScore}/100`);
+    }
+    if (typeof resumeDoc.evidenceStrengthScore === "number") {
+        pushText(`Evidence Strength Score: ${resumeDoc.evidenceStrengthScore}/100`);
+    }
+    if (typeof resumeDoc.generalReadinessScore === "number") {
+        pushText(`General Career Readiness: ${resumeDoc.generalReadinessScore}/100`);
+    }
     if (typeof resumeDoc.compositeScore === "number") {
-        pushText(`Overall Composite ATS Readiness: ${resumeDoc.compositeScore}/100`, true);
-        if (resumeDoc.compositeFormula) pushText(`Composite Formula: ${resumeDoc.compositeFormula}`);
+        pushText(`Combined Assessment Score: ${resumeDoc.compositeScore}/100`);
+        if (resumeDoc.compositeFormula) pushText(`Combined Formula: ${resumeDoc.compositeFormula}`);
     }
     pushText(`Evaluation Status: ${resumeDoc.evaluationStatus || "COMPLETE_EVALUATION"}`);
     if (resumeDoc.scoreFormulaExplanation) {
         pushText(`Calculation: ${resumeDoc.scoreFormulaExplanation}`);
     }
-    pushText(`Resume Structure Score: ${resumeDoc.structureScore ?? 0}%`);
+    pushText(`Resume Structure Completeness: ${resumeDoc.structureScore ?? 0}%`);
 
     if (resumeDoc.readinessBreakdown && resumeDoc.readinessBreakdown.breakdown) {
         const rb = resumeDoc.readinessBreakdown.breakdown;
@@ -170,30 +188,53 @@ function generateResumePdfReport(resumeDoc) {
     }
 
     if (resumeDoc.evaluationStatus === "PARTIAL_EVALUATION" || resumeDoc.evaluationStatus === "NEEDS_REVIEW") {
-        pushText("Evaluation Limitation: Generic or unverifiable requirements were excluded from the numeric denominator and require human review.", true);
+        pushText("Evaluation Limitation: Broad or unverified role requirements are excluded from numeric skill ratios and never fabricated.", true);
     }
+    pushText("Disclaimer: Independent local assessment only; not an official score issued by employer ATS software.");
 
-    pushHeading("Skill Coverage");
-    pushBulletList("Detected Candidate Skills", resumeDoc.detectedSkills);
-    pushBulletList("Matched Verifiable Requirements", resumeDoc.matchedSkills);
-    pushBulletList("Missing Verifiable Requirements", resumeDoc.missingSkills);
+    pushHeading("Skill Classification (Detected vs Evidence-Backed)");
+    pushBulletList("Detected Skills (Keyword/Context Matches)", resumeDoc.detectedSkills);
+    if (Array.isArray(resumeDoc.evidenceBackedSkills) && resumeDoc.evidenceBackedSkills.length > 0) {
+        pushBulletList("Evidence-Backed Skills (Supported in Projects/Work)", resumeDoc.evidenceBackedSkills);
+    }
+    if (Array.isArray(resumeDoc.listedOnlySkills) && resumeDoc.listedOnlySkills.length > 0) {
+        pushBulletList("Skills Listed Without Project Context", resumeDoc.listedOnlySkills);
+    }
+    pushText("Independently Verified Skills: None (no external credential/assessment validation active).");
+    pushBulletList("Matched Role Requirements", resumeDoc.matchedSkills);
+    pushBulletList("Missing Concrete Role Requirements", resumeDoc.missingSkills);
     if (Array.isArray(resumeDoc.matchedOptionalSkills) && resumeDoc.matchedOptionalSkills.length > 0) {
         pushBulletList("Matched Preferred Skills", resumeDoc.matchedOptionalSkills);
     }
     if (Array.isArray(resumeDoc.unverifiableRequirements) && resumeDoc.unverifiableRequirements.length > 0) {
-        pushBulletList("Unverifiable / Generic Requirements Excluded", resumeDoc.unverifiableRequirements);
+        pushBulletList("Broad Requirements Excluded from Skill Ratio", resumeDoc.unverifiableRequirements);
     }
 
-    pushHeading("Qualitative AI Feedback");
+    const aiSourceLabel = resumeDoc.aiProvider === "groq" && resumeDoc.aiProcessingStatus === "groq_success"
+        ? `Groq AI Coaching (${resumeDoc.aiModel || "configured model"})`
+        : "Local Deterministic Coaching";
+    pushHeading(aiSourceLabel);
     if (resumeDoc.aiFeedback && resumeDoc.aiFeedback.summary) {
         pushText(`Summary: ${resumeDoc.aiFeedback.summary}`);
-        pushBulletList("Strengths", resumeDoc.aiFeedback.strengths);
-        pushBulletList("Improvement Suggestions", resumeDoc.aiFeedback.suggestions);
+        pushBulletList("Technical Strengths", resumeDoc.aiFeedback.strengths);
+        if (Array.isArray(resumeDoc.aiFeedback.weaknesses) && resumeDoc.aiFeedback.weaknesses.length > 0) {
+            pushBulletList("Weaknesses", resumeDoc.aiFeedback.weaknesses);
+        }
+        if (Array.isArray(resumeDoc.aiFeedback.projectImprovements) && resumeDoc.aiFeedback.projectImprovements.length > 0) {
+            pushBulletList("Project Improvements", resumeDoc.aiFeedback.projectImprovements);
+        }
+        if (Array.isArray(resumeDoc.aiFeedback.experienceImprovements) && resumeDoc.aiFeedback.experienceImprovements.length > 0) {
+            pushBulletList("Experience Improvements", resumeDoc.aiFeedback.experienceImprovements);
+        }
+        if (Array.isArray(resumeDoc.aiFeedback.atsImprovements) && resumeDoc.aiFeedback.atsImprovements.length > 0) {
+            pushBulletList("ATS Improvements", resumeDoc.aiFeedback.atsImprovements);
+        }
+        pushBulletList("Actionable Recommendations", resumeDoc.aiFeedback.suggestions);
         if (resumeDoc.aiFeedback.careerAdvice) {
             pushText(`Career Advice: ${resumeDoc.aiFeedback.careerAdvice}`);
         }
     } else {
-        pushText("AI qualitative feedback was not available for this analysis. Deterministic ATS scoring and skill gaps remain valid.");
+        pushText("Coaching summary unavailable for this historical snapshot; deterministic ATS scores and gaps remain valid.");
     }
 
     pushHeading("Top Role Recommendations");

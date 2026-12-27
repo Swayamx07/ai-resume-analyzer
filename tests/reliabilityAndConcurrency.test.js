@@ -13,26 +13,33 @@ process.env.UPLOAD_TEMP_DIR = TEST_UPLOAD_DIR;
 const TEST_MONGO_BASE_URI = process.env.TEST_MONGO_BASE_URI || "mongodb://127.0.0.1:27017";
 const TEST_MONGO_URI = `${TEST_MONGO_BASE_URI}/ai-resume-analyzer-test-p207`;
 
-// Controlled Groq mock reacting by resume content to simulate 429, 503, timeout, and success concurrently
+// Controlled Groq mock reacting to sanitized project highlights or role context under concurrency
 const realAi = require("../utils/aiFeedback");
 const aiFeedbackPath = path.resolve(__dirname, "../utils/aiFeedback.js");
-const dynamicAiStub = async (resumeText) => {
-    if (resumeText.includes("SIMULATE_429")) {
+const dynamicAiStub = async (sanitizedInput) => {
+    const serialized = typeof sanitizedInput === "string" ? sanitizedInput : JSON.stringify(sanitizedInput || {});
+    if (serialized.includes("SIMULATE_429")) {
         throw new realAi.AiServiceError("Groq quota exceeded (429)", { status: 429, code: "GROQ_RATE_LIMITED", retryable: false });
     }
-    if (resumeText.includes("SIMULATE_503")) {
+    if (serialized.includes("SIMULATE_503")) {
         throw new realAi.AiServiceError("Groq unavailable (503)", { status: 503, code: "GROQ_UNAVAILABLE", retryable: true });
     }
-    if (resumeText.includes("SIMULATE_TIMEOUT")) {
+    if (serialized.includes("SIMULATE_TIMEOUT")) {
         throw new realAi.AiServiceError("Groq timed out (504)", { status: 504, code: "GROQ_TIMEOUT", retryable: true });
     }
     await new Promise((r) => setTimeout(r, 25));
     return {
         summary: "Concurrent test feedback.",
         strengths: ["JavaScript", "Node.js"],
+        weaknesses: ["Missing Python proof"],
+        projectImprovements: ["Add throughput metrics"],
+        experienceImprovements: ["Clarify API ownership"],
+        atsImprovements: ["Develop Python project experience"],
         missingSkills: ["Python"],
         suggestions: ["Add tests"],
-        careerAdvice: "Keep scaling."
+        careerAdvice: "Keep scaling.",
+        generatedBy: "groq_llm",
+        aiModel: "openai/gpt-oss-20b"
     };
 };
 Object.assign(dynamicAiStub, realAi);
@@ -47,9 +54,16 @@ const app = require("../index");
 const JobRole = require("../models/JobRole");
 const Resume = require("../models/Resume");
 
-function buildPdf(textLine) {
-    const escaped = textLine.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-    const streamBody = `BT\n/F1 11 Tf\n50 750 Td\n(${escaped}) Tj\nET`;
+function buildPdf(lines) {
+    const lineList = Array.isArray(lines) ? lines : [lines];
+    const ops = ["BT", "/F1 11 Tf", "50 750 Td"];
+    lineList.forEach((line, idx) => {
+        const escaped = String(line).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+        if (idx > 0) ops.push("0 -14 Td");
+        ops.push(`(${escaped}) Tj`);
+    });
+    ops.push("ET");
+    const streamBody = ops.join("\n");
     const objects = [
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
         "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
@@ -130,6 +144,7 @@ test("P2-07: concurrent uploads, duplicate requests, AI 429/503/timeout partial 
         const form = new FormData();
         form.append("resume", new Blob([buf], { type: "application/pdf" }), name);
         form.append("roleKey", "full-stack-developer");
+        form.append("aiConsent", "true");
         return fetch(`${baseUrl}/analyze`, {
             method: "POST",
             headers: { Authorization: `Bearer ${jwtToken}` },
@@ -140,9 +155,9 @@ test("P2-07: concurrent uploads, duplicate requests, AI 429/503/timeout partial 
     const jobs = [
         sendAnalyze(tokenA, buildPdf("Skills: JavaScript, React, Node.js, MongoDB"), "a1.pdf"),
         sendAnalyze(tokenA, buildPdf("Skills: JavaScript, React, Node.js, MongoDB"), "a1-dup.pdf"),
-        sendAnalyze(tokenA, buildPdf("Skills: JavaScript, React SIMULATE_429"), "a-429.pdf"),
-        sendAnalyze(tokenB, buildPdf("Skills: Node.js, MongoDB SIMULATE_503"), "b-503.pdf"),
-        sendAnalyze(tokenB, buildPdf("Skills: Python SIMULATE_TIMEOUT"), "b-timeout.pdf"),
+        sendAnalyze(tokenA, buildPdf(["Skills: JavaScript, React", "Projects:", "Built SIMULATE_429 demo tool"]), "a-429.pdf"),
+        sendAnalyze(tokenB, buildPdf(["Skills: Node.js, MongoDB", "Projects:", "Built SIMULATE_503 demo tool"]), "b-503.pdf"),
+        sendAnalyze(tokenB, buildPdf(["Skills: Python", "Projects:", "Built SIMULATE_TIMEOUT demo tool"]), "b-timeout.pdf"),
         sendAnalyze(tokenA, Buffer.from("%PDF-1.4\ncorrupt-payload"), "a-corrupt.pdf"),
         sendAnalyze(tokenB, Buffer.from("<html>spoof</html>"), "b-spoof.pdf"),
         sendAnalyze(tokenB, buildPdf("Skills: JavaScript, React, Node.js, MongoDB, Python"), "b-100.pdf")
@@ -155,21 +170,27 @@ test("P2-07: concurrent uploads, duplicate requests, AI 429/503/timeout partial 
     assert.strictEqual(responses[0].status, 200);
     assert.strictEqual(bodies[0].matchScore, 80);
     assert(bodies[0].aiFeedback?.summary);
+    assert.strictEqual(bodies[0].aiProcessingStatus, "groq_success");
 
     assert.strictEqual(responses[1].status, 200);
     assert.strictEqual(bodies[1].matchScore, 80);
 
     assert.strictEqual(responses[2].status, 200);
     assert.strictEqual(bodies[2].matchScore, 40);
-    assert.strictEqual(bodies[2].aiFeedback, null);
+    assert.strictEqual(bodies[2].aiProcessingStatus, "local_fallback_error");
+    assert.strictEqual(bodies[2].aiFeedback?.generatedBy, "deterministic_local");
     assert.strictEqual(bodies[2].aiError.code, "GROQ_RATE_LIMITED");
 
     assert.strictEqual(responses[3].status, 200);
     assert.strictEqual(bodies[3].matchScore, 40);
+    assert.strictEqual(bodies[3].aiProcessingStatus, "local_fallback_error");
+    assert.strictEqual(bodies[3].aiFeedback?.generatedBy, "deterministic_local");
     assert.strictEqual(bodies[3].aiError.code, "GROQ_UNAVAILABLE");
 
     assert.strictEqual(responses[4].status, 200);
     assert.strictEqual(bodies[4].matchScore, 20);
+    assert.strictEqual(bodies[4].aiProcessingStatus, "local_fallback_error");
+    assert.strictEqual(bodies[4].aiFeedback?.generatedBy, "deterministic_local");
     assert.strictEqual(bodies[4].aiError.code, "GROQ_TIMEOUT");
 
     // Malformed & spoofed PDFs reject cleanly under concurrent load

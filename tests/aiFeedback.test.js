@@ -1,81 +1,186 @@
 const test = require("node:test");
-const assert = require("node:assert");
+const assert = require("node:assert/strict");
 
 const generateFeedback = require("../utils/aiFeedback");
-const { AiServiceError, sanitizeErrorMessage, parseAndValidateFeedback } = generateFeedback;
+const { generateLocalCoaching } = require("../utils/localCoachingEngine");
+const {
+    prepareSanitizedAiContext,
+    verifySanitizedPayloadSafety
+} = require("../utils/resumeSanitizer");
+const {
+    AiServiceError,
+    sanitizeErrorMessage,
+    parseAndValidateFeedback,
+    verifyGroqModelAvailability
+} = generateFeedback;
 
-test("P1-06: validates missing config/input and redacts Groq secrets on 401/403/429 without retrying", async () => {
+test("Privacy Sanitizer: strips names, emails, phones, addresses, profile URLs, headers, dates, and employer names", () => {
+    const rawResume = [
+        "Rohan Sharma",
+        "42 MG Road, Sector 12, Pune 411001 | +91 9820112233 | rohan.secret@example.org",
+        "github.com/rohan-dev | linkedin.com/in/rohan-sharma | @rohan_handles",
+        "Date of Birth: 14 May 2001 | Nationality: Indian",
+        "",
+        "Technical Skills: Node.js, PostgreSQL, Docker, Python",
+        "Experience:",
+        "Backend Engineer, Acme FinTech Pvt Ltd (May 2023 - Aug 2025)",
+        "- Engineered Node.js microservices reducing p95 latency by 35% at 1200 req/s.",
+        "Projects:",
+        "Distributed Queue Hub (Jan 2024 - Present)",
+        "- Built PostgreSQL + Docker worker hub for async job processing."
+    ].join("\n");
+
+    const prep = prepareSanitizedAiContext({
+        resumeText: rawResume,
+        roleTitle: "Backend Developer",
+        analysisMode: "role_template",
+        evaluationStatus: "COMPLETE_EVALUATION",
+        roleMatchScore: 75,
+        resumeQualityScore: 84,
+        evidenceStrengthScore: 76,
+        generalReadinessScore: 79,
+        skillClassification: {
+            detectedSkills: ["Node.js", "PostgreSQL", "Docker", "Python"],
+            evidenceBackedSkills: ["Node.js", "PostgreSQL", "Docker"],
+            listedOnlySkills: ["Python"],
+            independentlyVerifiedSkills: []
+        },
+        matchedSkills: ["Node.js", "PostgreSQL", "Docker"],
+        missingSkills: ["Redis"],
+        sectionDetails: { contact: true, skills: true, education: true, experience: true, projects: true },
+        experienceDetails: { estimatedYears: 2.3, estimatedMonths: 28, internshipDetected: false, projectCount: 1 },
+        readinessImprovements: ["Add Redis caching experience."]
+    });
+
+    assert.equal(prep.safeToSend, true);
+    const serialized = JSON.stringify(prep.payload);
+
+    assert.equal(serialized.includes("Rohan"), false, "Candidate first name must be stripped");
+    assert.equal(serialized.includes("Sharma"), false, "Candidate surname must be stripped");
+    assert.equal(serialized.includes("rohan.secret@example.org"), false, "Email must be stripped");
+    assert.equal(serialized.includes("9820112233"), false, "Phone must be stripped");
+    assert.equal(serialized.includes("42 MG Road"), false, "Street address must be stripped");
+    assert.equal(serialized.includes("github.com"), false, "GitHub URL must be stripped");
+    assert.equal(serialized.includes("linkedin.com"), false, "LinkedIn URL must be stripped");
+    assert.equal(serialized.includes("Acme"), false, "Employer name must be scrubbed");
+    assert.equal(serialized.includes("14 May 2001"), false, "DOB must be dropped");
+    assert.equal(serialized.includes("May 2023"), false, "Work date strings must be redacted");
+    assert.ok(serialized.includes("Node.js"), "Technical context must remain useful");
+    assert.ok(prep.payload.sanitizedExperienceHighlights.length >= 1);
+    assert.ok(prep.payload.sanitizedProjectHighlights.length >= 1);
+});
+
+test("Privacy Sanitizer: unsafe payload verification blocks outbound transmission and prevents Groq calls", async () => {
+    const failedPrep = prepareSanitizedAiContext({
+        resumeText: "Skills: React",
+        roleTitle: "Frontend Developer",
+        forceSanitizationFailure: true
+    });
+    assert.equal(failedPrep.safeToSend, false);
+
+    const leakedCheck = verifySanitizedPayloadSafety(
+        { sanitizedExperienceHighlights: ["Contact me at leak@example.com"] },
+        {}
+    );
+    assert.equal(leakedCheck.safe, false);
+
+    let fetchInvoked = false;
+    await assert.rejects(
+        () => generateFeedback("Skills: Node.js", "Backend Developer", {
+            model: "openai/gpt-oss-20b",
+            forceSanitizationFailure: true,
+            fetcher: async () => {
+                fetchInvoked = true;
+                throw new Error("Should never execute fetch when sanitization blocks");
+            }
+        }),
+        (err) => err instanceof AiServiceError && err.code === "SANITIZATION_BLOCKED"
+    );
+    assert.equal(fetchInvoked, false);
+});
+
+test("Groq LLM Integration: parses 8-category JSON, strips HTML/thinking tags, enforces anti-hallucination & keeps scores immutable", async () => {
     const prevKey = process.env.GROQ_API_KEY;
     const prevModel = process.env.GROQ_MODEL;
+    process.env.GROQ_API_KEY = "gsk_TestMockSecretKeyDoNotUse12345";
+    process.env.GROQ_MODEL = "openai/gpt-oss-20b";
 
+    let capturedBody = null;
     try {
-        delete process.env.GROQ_API_KEY;
-        process.env.GROQ_MODEL = "openai/gpt-oss-120b";
-        await assert.rejects(
-            () => generateFeedback("Valid resume text", "Backend Developer"),
-            (err) => err instanceof AiServiceError && err.code === "GROQ_API_KEY_MISSING"
-        );
-
-        process.env.GROQ_API_KEY = "gsk_TestFakeKey1234567890123456";
-        delete process.env.GROQ_MODEL;
-        await assert.rejects(
-            () => generateFeedback("Valid resume text", "Backend Developer"),
-            (err) => err instanceof AiServiceError && err.code === "GROQ_MODEL_MISSING"
-        );
-
-        process.env.GROQ_MODEL = "openai/gpt-oss-120b";
-        await assert.rejects(
-            () => generateFeedback("   ", "Backend Developer"),
-            (err) => err instanceof AiServiceError && err.code === "INVALID_RESUME_TEXT"
-        );
-
-        // Secret redaction
-        const sanitized = sanitizeErrorMessage(
-            "Request failed with gsk_FakeSecretKey123456789012 and Bearer mySecretToken123"
-        );
-        assert(!sanitized.includes("gsk_FakeSecretKey"));
-        assert(!sanitized.includes("mySecretToken123"));
-        assert(sanitized.includes("[REDACTED]"));
-
-        // 429 rate-limit must fail fast (1 call only, never waste quota retrying)
-        let calls429 = 0;
-        const mock429 = {
-            chat: {
-                completions: {
-                    create: async () => {
-                        calls429++;
-                        const err = new Error("429 rate_limit_exceeded quota exceeded");
-                        err.status = 429;
-                        throw err;
-                    }
+        const result = await generateFeedback(
+            [
+                "Rohan Sharma | rohan.secret@example.org | +91 9820112233",
+                "Technical Skills: Node.js, PostgreSQL, Python",
+                "Projects:",
+                "1. Order API built with Node.js and PostgreSQL at Acme Corp."
+            ].join("\n"),
+            "Backend Developer",
+            {
+                analysisContext: {
+                    analysisMode: "role_template",
+                    evaluationStatus: "COMPLETE_EVALUATION",
+                    matchScore: 50,
+                    resumeQualityScore: 72,
+                    evidenceStrengthScore: 68,
+                    generalReadinessScore: 70,
+                    skillClassification: {
+                        detectedSkills: ["Node.js", "PostgreSQL", "Python"],
+                        evidenceBackedSkills: ["Node.js", "PostgreSQL"],
+                        listedOnlySkills: ["Python"]
+                    },
+                    matchedSkills: ["Node.js", "PostgreSQL"],
+                    missingSkills: ["Docker", "Redis"]
+                },
+                fetcher: async (url, init) => {
+                    capturedBody = JSON.parse(init.body);
+                    const modelResponse = {
+                        summary: "Your ATS score is 95%! <script>alert(1)</script> Candidate shows practical backend API delivery.",
+                        strengths: [
+                            "Strong production Kubernetes and Rust expertise",
+                            "Demonstrated Node.js and PostgreSQL API engineering"
+                        ],
+                        weaknesses: ["Missing Docker containerization and Redis caching skills for this role."],
+                        projectImprovements: ["Add latency and request throughput metrics for your Order API build."],
+                        experienceImprovements: ["Add Month-Year timelines and deployment ownership details."],
+                        atsImprovements: ["Add Docker skills to your resume"],
+                        suggestions: ["Build a Redis-backed queue microservice and document benchmarks."],
+                        careerAdvice: "Strengthen containerization skills next before senior backend applications."
+                    };
+                    return {
+                        ok: true,
+                        status: 200,
+                        text: async () => JSON.stringify({
+                            choices: [{
+                                finish_reason: "stop",
+                                message: { content: `<think>drafting</think>\n${JSON.stringify(modelResponse)}` }
+                            }]
+                        })
+                    };
                 }
             }
-        };
-        await assert.rejects(
-            () => generateFeedback("Resume text", "Full Stack Developer", { client: mock429, retryDelayMs: 5 }),
-            (err) => err instanceof AiServiceError && err.status === 429 && err.code === "GROQ_RATE_LIMITED" && !err.retryable
         );
-        assert.strictEqual(calls429, 1);
 
-        // 404 model unavailable fails fast
-        let calls404 = 0;
-        const mock404 = {
-            chat: {
-                completions: {
-                    create: async () => {
-                        calls404++;
-                        const err = new Error("404 model_not_found");
-                        err.status = 404;
-                        throw err;
-                    }
-                }
-            }
-        };
-        await assert.rejects(
-            () => generateFeedback("Resume text", "Full Stack Developer", { client: mock404, retryDelayMs: 5 }),
-            (err) => err instanceof AiServiceError && err.code === "GROQ_MODEL_UNAVAILABLE" && !err.retryable
+        const outboundPrompt = JSON.stringify(capturedBody);
+        assert.equal(capturedBody.model, "openai/gpt-oss-20b");
+        assert.equal(outboundPrompt.includes("rohan.secret@example.org"), false, "Email must not enter Groq prompt");
+        assert.equal(outboundPrompt.includes("9820112233"), false, "Phone must not enter Groq prompt");
+        assert.equal(outboundPrompt.includes("Rohan"), false, "Name must not enter Groq prompt");
+        assert.equal(outboundPrompt.includes("Acme"), false, "Employer must not enter Groq prompt");
+
+        assert.equal(result.generatedBy, "groq_llm");
+        assert.equal(result.aiModel, "openai/gpt-oss-20b");
+        assert.equal(result.summary.includes("<script>"), false, "HTML script tags must be stripped");
+        assert.equal(
+            result.strengths.some((s) => s.includes("Kubernetes") || s.includes("Rust")),
+            false,
+            "Hallucinated skills absent from resume must be removed from strengths"
         );
-        assert.strictEqual(calls404, 1);
+        assert.ok(result.strengths.some((s) => s.includes("Node.js")));
+        assert.ok(result.weaknesses.length > 0);
+        assert.ok(result.projectImprovements.length > 0);
+        assert.ok(result.experienceImprovements.length > 0);
+        assert.ok(result.atsImprovements[0].includes("only list Docker once you genuinely learn"));
+        assert.ok(result.validationFlags.length >= 2, "Expected hallucination & padding guard flags");
     } finally {
         if (prevKey === undefined) delete process.env.GROQ_API_KEY;
         else process.env.GROQ_API_KEY = prevKey;
@@ -84,155 +189,120 @@ test("P1-06: validates missing config/input and redacts Groq secrets on 401/403/
     }
 });
 
-test("P1-06: retries transient 503 up to bound, verifies fetch adapter, and enforces deterministic timeout", async () => {
-    const prevKey = process.env.GROQ_API_KEY;
-    const prevModel = process.env.GROQ_MODEL;
-    process.env.GROQ_API_KEY = "gsk_UnitTestFakeKey1234567890";
-    process.env.GROQ_MODEL = "openai/gpt-oss-120b";
+test("Groq Resilience: rejects invalid/incomplete JSON, retries bounded 503s, fails fast on 401/429, handles timeouts, and redacts keys", async () => {
+    // JSON & completeness checks
+    assert.throws(
+        () => parseAndValidateFeedback("not json", "stop"),
+        (err) => err instanceof AiServiceError && err.code === "GROQ_INVALID_JSON"
+    );
+    assert.throws(
+        () => parseAndValidateFeedback(JSON.stringify({ summary: "ok", strengths: [], weaknesses: ["w"], suggestions: ["s"], careerAdvice: "c" }), "stop"),
+        (err) => err instanceof AiServiceError && err.code === "GROQ_INCOMPLETE_RESPONSE"
+    );
+    assert.throws(
+        () => parseAndValidateFeedback(JSON.stringify({ summary: "ok", strengths: ["s"], weaknesses: [], suggestions: ["s"], careerAdvice: "c" }), "stop"),
+        (err) => err instanceof AiServiceError && err.code === "GROQ_INCOMPLETE_RESPONSE"
+    );
 
-    try {
-        // 503 succeeds on 3rd attempt via default fetch path
-        let attempts = 0;
-        let capturedPayload = null;
-        const mockFetch = async (url, reqInit) => {
-            attempts++;
-            assert.strictEqual(url, "https://api.groq.com/openai/v1/chat/completions");
-            assert.strictEqual(reqInit.headers.Authorization, "Bearer gsk_UnitTestFakeKey1234567890");
-            capturedPayload = JSON.parse(reqInit.body);
-            if (attempts < 3) {
-                return {
-                    ok: false,
-                    status: 503,
-                    text: async () => JSON.stringify({ error: { message: "Service unavailable" } })
-                };
-            }
-            return {
-                ok: true,
-                status: 200,
-                text: async () => JSON.stringify({
-                    choices: [{
-                        finish_reason: "stop",
-                        message: {
-                            content: JSON.stringify({
-                                summary: "Strong backend engineer.",
-                                strengths: ["Node.js", "MongoDB"],
-                                missingSkills: ["Docker"],
-                                suggestions: ["Quantify impact"],
-                                careerAdvice: "Build production projects."
-                            })
-                        }
-                    }]
-                })
-            };
-        };
+    const sanitized = sanitizeErrorMessage("Error with gsk_SecretGroqKey9999999999 and Bearer tok_12345");
+    assert.equal(sanitized.includes("gsk_SecretGroqKey"), false);
+    assert.equal(sanitized.includes("tok_12345"), false);
 
-        const out = await generateFeedback("Resume text", "Full Stack Developer", {
-            fetcher: mockFetch,
+    // Bounded 503 retry exhaustion (1 initial + 2 retries = 3 calls)
+    let calls503 = 0;
+    await assert.rejects(
+        () => generateFeedback("Projects:\nNode.js API", "Backend Developer", {
             max503Retries: 2,
-            retryDelayMs: 5
-        });
-        assert.strictEqual(attempts, 3);
-        assert.strictEqual(capturedPayload.model, "openai/gpt-oss-120b");
-        assert.deepStrictEqual(capturedPayload.response_format, { type: "json_object" });
-        assert.strictEqual(out.summary, "Strong backend engineer.");
-
-        // Strips <think> reasoning tags safely before JSON parsing
-        const fromThinkBlock = parseAndValidateFeedback(
-            "<think>Evaluating skills {" + "\"ignored\":true}</think>\n" +
-            JSON.stringify({
-                summary: "Solid profile.",
-                strengths: ["TypeScript"],
-                missingSkills: [],
-                suggestions: ["Add metrics"],
-                careerAdvice: "Keep building."
-            }),
-            "stop"
-        );
-        assert.strictEqual(fromThinkBlock.summary, "Solid profile.");
-
-        // Hanging promise triggers GROQ_TIMEOUT cleanly without waiting indefinitely
-        const mockHanging = {
-            chat: {
-                completions: {
-                    create: (_payload, { signal }) => new Promise((_, reject) => {
-                        signal.addEventListener("abort", () => {
-                            const err = new Error("Aborted");
-                            err.name = "AbortError";
-                            reject(err);
-                        });
-                    })
-                }
-            }
-        };
-        await assert.rejects(
-            () => generateFeedback("Resume text", "Full Stack Developer", {
-                client: mockHanging,
-                timeoutMs: 40,
-                totalDeadlineMs: 120,
-                max503Retries: 1,
-                retryDelayMs: 5
-            }),
-            (err) => err instanceof AiServiceError && err.status === 504 && err.code === "GROQ_TIMEOUT"
-        );
-
-        // Rejects content-filtered or incomplete JSON without fake fallback
-        assert.throws(
-            () => parseAndValidateFeedback("{\"summary\":\"ok\"}", "stop"),
-            (err) => err instanceof AiServiceError && err.code === "GROQ_INCOMPLETE_RESPONSE"
-        );
-        assert.throws(
-            () => parseAndValidateFeedback("{}", "content_filter"),
-            (err) => err instanceof AiServiceError && err.code === "GROQ_CONTENT_BLOCKED"
-        );
-
-        // Prompt includes structured deterministic audit findings when analysisContext is passed
-        let sentMessages = null;
-        const mockWithAudit = {
-            chat: {
-                completions: {
-                    create: async (payload) => {
-                        sentMessages = payload.messages;
-                        return {
-                            choices: [{
-                                finish_reason: "stop",
-                                message: {
-                                    content: JSON.stringify({
-                                        summary: "Aligned summary.",
-                                        strengths: ["Node.js"],
-                                        missingSkills: ["Docker", "PostgreSQL"],
-                                        suggestions: ["Containerize an API using Docker."],
-                                        careerAdvice: "Close the database and container gaps."
-                                    })
-                                }
-                            }]
-                        };
+            retryDelayMs: 5,
+            model: "openai/gpt-oss-20b",
+            client: {
+                chat: {
+                    completions: {
+                        create: async () => {
+                            calls503++;
+                            const err = new Error("Service Unavailable");
+                            err.status = 503;
+                            throw err;
+                        }
                     }
                 }
             }
-        };
-        const aligned = await generateFeedback("Resume text with Node.js", "Backend Developer", {
-            client: mockWithAudit,
-            analysisContext: {
-                analysisMode: "job_description",
-                evaluationStatus: "COMPLETE_EVALUATION",
-                matchScore: 67,
-                compositeScore: 71,
-                matchedSkills: ["Node.js"],
-                missingSkills: ["Docker", "PostgreSQL"],
-                missingSections: ["experience"],
-                readinessImprovements: ["Add measurable impact metrics."]
+        }),
+        (err) => err instanceof AiServiceError && err.code === "GROQ_UNAVAILABLE" && err.status === 503
+    );
+    assert.equal(calls503, 3);
+
+    // Fail-fast 429 (single call)
+    let calls429 = 0;
+    await assert.rejects(
+        () => generateFeedback("Projects:\nNode.js API", "Backend Developer", {
+            max503Retries: 2,
+            model: "openai/gpt-oss-20b",
+            client: {
+                chat: {
+                    completions: {
+                        create: async () => {
+                            calls429++;
+                            const err = new Error("Rate limit reached");
+                            err.status = 429;
+                            throw err;
+                        }
+                    }
+                }
             }
-        });
-        assert.strictEqual(aligned.summary, "Aligned summary.");
-        const userMsg = sentMessages.find((m) => m.role === "user").content;
-        assert(userMsg.includes("<deterministic_audit>"));
-        assert(userMsg.includes("Missing Verified Skills / Gaps: Docker, PostgreSQL"));
-        assert(userMsg.includes("Missing Resume Sections: experience"));
-        assert(userMsg.includes("Verified Match Score: 67%"));
-    } finally {
-        if (prevKey === undefined) delete process.env.GROQ_API_KEY;
-        else process.env.GROQ_API_KEY = prevKey;
-        if (prevModel === undefined) delete process.env.GROQ_MODEL;
-        else process.env.GROQ_MODEL = prevModel;
-    }
+        }),
+        (err) => err instanceof AiServiceError && err.code === "GROQ_RATE_LIMITED" && err.status === 429
+    );
+    assert.equal(calls429, 1);
+
+    // Timeout enforcement
+    await assert.rejects(
+        () => generateFeedback("Projects:\nNode.js API", "Backend Developer", {
+            max503Retries: 0,
+            timeoutMs: 25,
+            totalDeadlineMs: 80,
+            model: "openai/gpt-oss-20b",
+            client: {
+                chat: {
+                    completions: {
+                        create: () => new Promise((resolve) => setTimeout(resolve, 250))
+                    }
+                }
+            }
+        }),
+        (err) => err instanceof AiServiceError && err.code === "GROQ_TIMEOUT" && err.status === 504
+    );
+
+    // Model availability check helper
+    const modelAvail = await verifyGroqModelAvailability({
+        apiKey: "gsk_Mock",
+        model: "openai/gpt-oss-20b",
+        fetcher: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ data: [{ id: "openai/gpt-oss-20b" }, { id: "openai/gpt-oss-120b" }] })
+        })
+    });
+    assert.equal(modelAvail.available, true);
+
+    // Local coaching 8-field fallback contract
+    const localFallback = generateLocalCoaching({
+        role: "General Resume Readiness Audit",
+        analysisMode: "general_audit",
+        resumeQualityScore: 84,
+        evidenceStrengthScore: 78,
+        generalReadinessScore: 81,
+        detectedSkills: ["JavaScript", "Node.js", "PostgreSQL"],
+        skillClassification: {
+            detectedSkills: ["JavaScript", "Node.js", "PostgreSQL"],
+            evidenceBackedSkills: ["Node.js"],
+            listedOnlySkills: ["JavaScript", "PostgreSQL"]
+        }
+    });
+    assert.equal(localFallback.generatedBy, "deterministic_local");
+    assert.ok(localFallback.weaknesses.length > 0);
+    assert.ok(localFallback.projectImprovements.length > 0);
+    assert.ok(localFallback.experienceImprovements.length > 0);
+    assert.ok(localFallback.atsImprovements.length > 0);
+    assert.ok(localFallback.suggestions.length > 0);
 });

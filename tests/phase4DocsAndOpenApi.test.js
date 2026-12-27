@@ -57,6 +57,7 @@ test("P4-03: OpenAPI specification is valid JSON covering all live Express endpo
         "/api/resumes/compare",
         "/api/resumes/{id}",
         "/api/resumes/{id}/report",
+        "/api/resumes/{id}/refresh-coaching",
         "/api/jobs/recommend",
         "/api/recommendations",
         "/api/jobs/real",
@@ -113,9 +114,11 @@ test("P4-01 & P4-02/04/06: deployment templates, architecture, technical docs, a
     const vercelConfig = JSON.parse(fs.readFileSync(path.join(ROOT, "client", "vercel.json"), "utf8"));
     assert.ok(Array.isArray(vercelConfig.rewrites));
     assert.equal(vercelConfig.rewrites[0].destination, "/index.html");
+    const headerNames = (vercelConfig.headers?.[0]?.headers || []).map((h) => h.key.toLowerCase());
+    assert.ok(headerNames.includes("content-security-policy"), "Expected Content-Security-Policy header in vercel.json");
 
     const envExample = fs.readFileSync(path.join(ROOT, ".env.example"), "utf8");
     assert.ok(envExample.includes("CORS_ORIGIN="));
-    assert.ok(envExample.includes("GROQ_MODEL="));
-    assert.ok(envExample.includes("GROQ_API_KEY="));
+    assert.ok(envExample.includes("GROQ_API_KEY="), "GROQ_API_KEY placeholder must be documented in .env.example");
+    assert.ok(envExample.includes("GROQ_MODEL="), "GROQ_MODEL placeholder must be documented in .env.example");
 });

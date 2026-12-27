@@ -31,20 +31,20 @@ function StatusPill({ status, reviewOnly }) {
   if (reviewOnly || status === "NEEDS_REVIEW") {
     return (
       <span className="inline-flex items-center rounded-full bg-[#FEF2F2] border border-[#FECACA] px-2.5 py-0.5 text-[11px] font-semibold text-[#B91C1C]">
-        Review Needed
+        Unavailable
       </span>
     );
   }
   if (status === "PARTIAL_EVALUATION") {
     return (
       <span className="inline-flex items-center rounded-full bg-[#FEF3C7] border border-[#FDE68A] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E]">
-        Partial Eval
+        Partial Data
       </span>
     );
   }
   return (
     <span className="inline-flex items-center rounded-full bg-[#DCFCE7] border border-[#BBF7D0] px-2.5 py-0.5 text-[11px] font-semibold text-[#166534]">
-      Verified
+      Matched
     </span>
   );
 }
@@ -82,6 +82,7 @@ function StatCard({ eyebrow, title, value, subtitle, iconNode, to }) {
 
 export default function DashboardHome() {
   const [resumes, setResumes] = useState([]);
+  const [totalResumesCount, setTotalResumesCount] = useState(0);
   const [recommended, setRecommended] = useState([]);
   const [savedJobs, setSavedJobs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -92,21 +93,32 @@ export default function DashboardHome() {
     const fetchAll = async () => {
       try {
         const [resResumes, resJobs, resSaved] = await Promise.allSettled([
-          API.get("/resumes"),
+          API.get("/resumes", { params: { page: 1, limit: 6, summary: true } }),
           API.get("/jobs/recommend"),
           API.get("/saved-jobs"),
         ]);
 
         if (!mounted) return;
         if (resResumes.status === "fulfilled") {
-          setResumes(Array.isArray(resResumes.value.data) ? resResumes.value.data : []);
+          const payload = resResumes.value.data;
+          if (Array.isArray(payload)) {
+            setResumes(payload);
+            setTotalResumesCount(payload.length);
+          } else {
+            const list = Array.isArray(payload?.items) ? payload.items : [];
+            setResumes(list);
+            setTotalResumesCount(typeof payload?.total === "number" ? payload.total : list.length);
+          }
         }
         if (resJobs.status === "fulfilled") {
           const payload = resJobs.value.data;
           setRecommended(Array.isArray(payload) ? payload : []);
         }
         if (resSaved.status === "fulfilled") {
-          setSavedJobs(Array.isArray(resSaved.value.data) ? resSaved.value.data : []);
+          const payload = resSaved.value.data;
+          setSavedJobs(
+            Array.isArray(payload) ? payload : Array.isArray(payload?.items) ? payload.items : []
+          );
         }
       } finally {
         if (mounted) setLoading(false);
@@ -208,8 +220,8 @@ export default function DashboardHome() {
         <StatCard
           eyebrow="Archive"
           title="Resumes analyzed"
-          value={loading ? "…" : resumes.length}
-          subtitle="Your saved resume snapshots"
+          value={loading ? "…" : totalResumesCount}
+          subtitle="Derived score & skill snapshots"
           iconNode={<FileText className="w-4 h-4" aria-hidden="true" />}
           to="/history"
         />

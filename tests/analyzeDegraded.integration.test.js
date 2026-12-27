@@ -105,10 +105,11 @@ test.after(async () => {
     fs.rmSync(TEST_UPLOAD_DIR, { recursive: true, force: true });
 });
 
-test("P1-06 integration: POST /api/analyze degrades gracefully on AI provider failure and guards legacy scripts", async () => {
+test("P1-06 integration: POST /api/analyze degrades gracefully to local fallback coaching on Groq outage and guards legacy scripts", async () => {
     const form = new FormData();
     form.append("resume", new Blob([buildSyntheticPdf()], { type: "application/pdf" }), "degraded.pdf");
     form.append("roleKey", "full-stack-developer");
+    form.append("aiConsent", "true");
 
     const res = await fetch(`${baseUrl}/analyze`, {
         method: "POST",
@@ -121,7 +122,11 @@ test("P1-06 integration: POST /api/analyze degrades gracefully on AI provider fa
     assert.strictEqual(body.matchScore, 80); // 4/5 concrete skills matched (python missing, devops excluded)
     assert.strictEqual(body.evaluationStatus, "PARTIAL_EVALUATION");
     assert.deepStrictEqual(body.missingSkills, ["python"]);
-    assert.strictEqual(body.aiFeedback, null);
+    assert.strictEqual(body.aiProcessingStatus, "local_fallback_error");
+    assert.strictEqual(body.aiProvider, "local");
+    assert.strictEqual(body.aiFeedback?.generatedBy, "deterministic_local");
+    assert(body.aiFeedback?.summary);
+    assert(Array.isArray(body.aiFeedback?.weaknesses) && body.aiFeedback.weaknesses.length > 0);
     assert.strictEqual(body.aiError.status, 503);
     assert.strictEqual(body.aiError.code, "GROQ_UNAVAILABLE");
     assert.strictEqual(body.aiError.retryable, true);
@@ -129,7 +134,8 @@ test("P1-06 integration: POST /api/analyze degrades gracefully on AI provider fa
     const saved = await Resume.findById(body._id).lean();
     assert(saved);
     assert.strictEqual(saved.matchScore, 80);
-    assert.strictEqual(saved.aiFeedback?.summary, undefined);
+    assert.strictEqual(saved.aiProcessingStatus, "local_fallback_error");
+    assert.strictEqual(saved.aiFeedback?.generatedBy, "deterministic_local");
 
     // Confirm legacy destructive scripts refuse unguarded invocation
     const importJobs = require("../scripts/importJobs");

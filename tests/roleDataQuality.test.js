@@ -59,17 +59,18 @@ test("P1-04: CSV consolidates cleanly and priority roles preserve review flags w
     assert(devopsSkills.includes("Ansible"));
     assert.strictEqual(calculateScore(devopsSkills, byKey.get("devops-engineer")).matchScore, 100);
 
-    // 6. Catalogue sorts rich evaluable roles (>= 4 skills) ahead of thin (< 4 skills) and review-only roles
+    // 6. Catalogue sorts alphabetically and clearly flags Skills available / Benchmark unavailable
     const { formatAndSortCatalogueRoles } = require("../repositories/jobRoleRepository");
     const sorted = formatAndSortCatalogueRoles([
+        { roleKey: "java-developer", displayTitle: "Java Developer", canReliablyEvaluate: true, verifiableSkillCount: 10, requiredSkills: ["java", "spring", "sql", "git"] },
         { roleKey: "back-end-developer", displayTitle: "Back End Developer", canReliablyEvaluate: false, verifiableSkillCount: 0, requiredSkills: ["databases"] },
-        { roleKey: "tiny-role", displayTitle: "Alpha Tiny Role", canReliablyEvaluate: true, verifiableSkillCount: 2, requiredSkills: ["git", "sql"] },
-        { roleKey: "java-developer", displayTitle: "Java Developer", canReliablyEvaluate: true, verifiableSkillCount: 10, requiredSkills: new Array(10).fill("java") }
+        { roleKey: "2d-artist", displayTitle: "2d Artist/Animator", canReliablyEvaluate: false, verifiableSkillCount: 4, requiredSkills: ["2d animation", "drawing", "illustration", "animation software"] }
     ]);
-    assert.strictEqual(sorted[0].roleKey, "java-developer");
-    assert.strictEqual(sorted[1].roleKey, "tiny-role");
-    assert.strictEqual(sorted[2].roleKey, "back-end-developer");
-    assert.strictEqual(sorted[0].hasRichRequirements, true);
-    assert.strictEqual(sorted[1].hasRichRequirements, false);
-    assert.strictEqual(sorted[2].liveMarketFallbackEligible, true);
+    assert.strictEqual(sorted[0].displayTitle, "2d Artist/Animator");
+    assert.strictEqual(sorted[1].displayTitle, "Back End Developer");
+    assert.strictEqual(sorted[2].displayTitle, "Java Developer");
+    assert.strictEqual(sorted[0].dataStatus, "Benchmark unavailable");
+    assert.strictEqual(sorted[0].verifiableSkillCount, 0, "Unmatchable taxonomy roles must not falsely claim 4 verifiable skills");
+    assert.strictEqual(sorted[1].dataStatus, "Benchmark unavailable");
+    assert.strictEqual(sorted[2].dataStatus, "Skills available");
 });

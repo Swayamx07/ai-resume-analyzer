@@ -5,9 +5,14 @@ const path = require("path");
 const router = express.Router();
 const OPENAPI_PATH = path.resolve(__dirname, "../docs/openapi.json");
 
+let cachedSpec = null;
+
 function loadOpenApiSpec() {
-    const raw = fs.readFileSync(OPENAPI_PATH, "utf8");
-    return JSON.parse(raw);
+    if (!cachedSpec || process.env.NODE_ENV !== "production") {
+        const raw = fs.readFileSync(OPENAPI_PATH, "utf8");
+        cachedSpec = JSON.parse(raw);
+    }
+    return cachedSpec;
 }
 
 function escapeHtml(value) {

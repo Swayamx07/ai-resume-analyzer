@@ -37,7 +37,8 @@ function resolveAllowedOrigins() {
 function createApp(options = {}) {
     connectDB.attachDbListeners();
     const app = express();
-    app.set("trust proxy", 1);
+    const trustProxy = process.env.TRUST_PROXY === "1" || process.env.NODE_ENV === "production";
+    app.set("trust proxy", trustProxy ? 1 : false);
     const allowedOrigins = Array.isArray(options.allowedOrigins)
         ? options.allowedOrigins
         : resolveAllowedOrigins();
