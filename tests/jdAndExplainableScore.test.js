@@ -46,6 +46,37 @@ Preferred:
     assert(score.formulaExplanation.includes("verifiable required skill"));
     assert.deepStrictEqual(score.matchedOptionalSkills, ["Kubernetes"]);
     assert.deepStrictEqual(score.missingOptionalSkills, ["Redis"]);
+
+    // Boilerplate company intro & benefits should not pollute requiredSkills; vacancyFit checks experience/education
+    const noisyJd = `
+About Our Company:
+We have 50 years of retail heritage using Go, Kafka, and Ruby internally.
+
+Requirements:
+- 4+ years of backend software development experience
+- Bachelor's degree in Computer Science
+- Strong knowledge of Node.js and PostgreSQL with System Design
+
+Benefits:
+- Competitive pay and AWS learning stipends
+    `;
+    const noisyParsed = analyzeJobDescription(noisyJd);
+    assert.strictEqual(noisyParsed.requiredSkills.includes("Go"), false, "About Us stack must not become required skill");
+    assert.strictEqual(noisyParsed.requiredSkills.includes("Kafka"), false);
+    assert.strictEqual(noisyParsed.requiredSkills.includes("AWS"), false, "Benefits line must not become required skill");
+    assert(noisyParsed.requiredSkills.includes("Node.js"));
+    assert(noisyParsed.importantKeywords.includes("System Design"));
+    assert.strictEqual(noisyParsed.minExperienceYears, 4);
+    assert.strictEqual(noisyParsed.requiredEducationLevel, "Bachelor's / B.Tech");
+
+    const { evaluateVacancyFit } = require("../utils/jdAnalyzer");
+    const analyzeSections = require("../utils/resumeSectionAnalyzer");
+    const juniorSections = analyzeSections(
+        "Experience:\nBackend Intern (2024 - 2025)\nEducation: B.Tech in Computer Science"
+    );
+    const fit = evaluateVacancyFit({ jdDetails: noisyParsed, sectionAnalysis: juniorSections });
+    assert.strictEqual(fit.experience.status, "gap");
+    assert.strictEqual(fit.education.status, "met");
 });
 
 test("P3-05 unit: generateResumePdfReport emits valid multi-section PDF readable by pdf-parse", async () => {

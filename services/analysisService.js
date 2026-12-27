@@ -8,7 +8,7 @@ const analyzeSections = require("../utils/resumeSectionAnalyzer");
 const { calculateResumeReadiness, computeCompositeAtsScore } = require("../utils/resumeQualityScorer");
 const recommendJobs = require("../utils/recommendJobs");
 const generateFeedback = require("../utils/aiFeedback");
-const { analyzeJobDescription } = require("../utils/jdAnalyzer");
+const { analyzeJobDescription, evaluateVacancyFit } = require("../utils/jdAnalyzer");
 const { fetchMarketRoleRequirements } = require("../utils/liveMarketRoles");
 const jobRoleRepository = require("../repositories/jobRoleRepository");
 const resumeRepository = require("../repositories/resumeRepository");
@@ -157,6 +157,17 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
             recommendedJobs
         });
 
+        if (isJdMode && jdDetails) {
+            const vacancyFit = evaluateVacancyFit({ jdDetails, sectionAnalysis });
+            jdDetails = { ...jdDetails, vacancyFit };
+            if (vacancyFit.experience?.status === "gap") {
+                readiness.improvements = [...(readiness.improvements || []), vacancyFit.experience.summary];
+            }
+            if (vacancyFit.education?.status === "gap") {
+                readiness.improvements = [...(readiness.improvements || []), vacancyFit.education.summary];
+            }
+        }
+
         let result;
         let composite;
         if (analysisMode === "general_audit") {
@@ -202,11 +213,30 @@ async function analyzeUploadedResume({ userId, file, roleParams, requestId }) {
                 ? `${resolvedRoleTitle} (Market skills: ${scoringRoleData.requiredSkills.slice(0, 10).join(", ")})`
                 : resolvedRoleTitle;
 
+        const missingSections = Object.entries(sectionAnalysis.sections || {})
+            .filter(([, present]) => !present)
+            .map(([sectionName]) => sectionName);
+
         let aiFeedback = null;
         let aiError = null;
         const aiStart = Date.now();
         try {
-            aiFeedback = await generateFeedback(resumeText, aiContextTitle);
+            aiFeedback = await generateFeedback(resumeText, aiContextTitle, {
+                analysisContext: {
+                    analysisMode,
+                    evaluationStatus: result.evaluationStatus,
+                    matchScore: result.matchScore,
+                    compositeScore: composite.compositeScore,
+                    matchedSkills: result.matchedSkills,
+                    missingSkills: result.missingSkills,
+                    matchedOptionalSkills: result.matchedOptionalSkills,
+                    missingOptionalSkills: result.missingOptionalSkills,
+                    missingSections,
+                    readinessImprovements: readiness.improvements,
+                    jdExperienceRequirements: jdDetails?.experienceRequirements,
+                    jdEducationRequirements: jdDetails?.educationRequirements
+                }
+            });
             metrics.recordAiTiming(Date.now() - aiStart, { ok: true, isTimeout: false });
         } catch (error) {
             const status = error.status || 500;

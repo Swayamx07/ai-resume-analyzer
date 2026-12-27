@@ -113,7 +113,8 @@ const resumeSchema = new mongoose.Schema(
             experienceRequirements: { type: [String], default: [] },
             educationRequirements: { type: [String], default: [] },
             importantKeywords: { type: [String], default: [] },
-            unverifiableRequirements: { type: [String], default: [] }
+            unverifiableRequirements: { type: [String], default: [] },
+            vacancyFit: { type: mongoose.Schema.Types.Mixed, default: null }
         },
 
         matchedSkills: {

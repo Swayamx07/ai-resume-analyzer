@@ -22,7 +22,11 @@ Return ONLY a single valid JSON object strictly matching this schema:
   "missingSkills": ["Specific missing technical or domain skill 1", "Specific missing skill 2"],
   "suggestions": ["Actionable improvement 1", "Actionable improvement 2"],
   "careerAdvice": "Targeted career trajectory and growth recommendation."
-}`;
+}
+
+ALIGNMENT RULES:
+- When a <deterministic_audit> block is provided, keep your strengths, missingSkills, and suggestions strictly consistent with those verified findings.
+- Do not fabricate numerical ATS scores or claim a missing skill is present in the resume.`;
 
 class AiServiceError extends Error {
     constructor(message, { status = 502, code = "AI_SERVICE_ERROR", retryable = false, cause } = {}) {
@@ -338,6 +342,58 @@ function callWithTimeout(fn, timeoutMs) {
     ]).finally(() => clearTimeout(timer));
 }
 
+function sanitizePromptList(items, limit = 15, maxLen = 120) {
+    if (!Array.isArray(items)) return [];
+    return items
+        .map((item) => String(item || "").replace(/[\r\n<>]/g, " ").trim().slice(0, maxLen))
+        .filter(Boolean)
+        .slice(0, limit);
+}
+
+function buildDeterministicContextBlock(analysisContext) {
+    if (!analysisContext || typeof analysisContext !== "object") {
+        return "";
+    }
+
+    const lines = [];
+    if (typeof analysisContext.analysisMode === "string" && analysisContext.analysisMode.trim()) {
+        lines.push(`Evaluation Mode: ${analysisContext.analysisMode.trim()}`);
+    }
+    if (typeof analysisContext.evaluationStatus === "string" && analysisContext.evaluationStatus.trim()) {
+        lines.push(`Evaluation Status: ${analysisContext.evaluationStatus.trim()}`);
+    }
+    if (typeof analysisContext.matchScore === "number" && Number.isFinite(analysisContext.matchScore)) {
+        lines.push(`Verified Match Score: ${analysisContext.matchScore}%`);
+    } else if (analysisContext.evaluationStatus === "NEEDS_REVIEW") {
+        lines.push("Verified Match Score: Requirements need manual review");
+    }
+    if (typeof analysisContext.compositeScore === "number" && Number.isFinite(analysisContext.compositeScore)) {
+        lines.push(`Composite Readiness Score: ${analysisContext.compositeScore}/100`);
+    }
+
+    const matched = sanitizePromptList(analysisContext.matchedSkills, 15, 60);
+    const missing = sanitizePromptList(analysisContext.missingSkills, 15, 80);
+    const missingOpt = sanitizePromptList(analysisContext.missingOptionalSkills, 10, 60);
+    const missingSections = sanitizePromptList(analysisContext.missingSections, 6, 40);
+    const improvements = sanitizePromptList(analysisContext.readinessImprovements, 6, 160);
+    const jdExp = sanitizePromptList(analysisContext.jdExperienceRequirements, 4, 140);
+    const jdEdu = sanitizePromptList(analysisContext.jdEducationRequirements, 4, 140);
+
+    if (matched.length > 0) lines.push(`Matched Verified Skills: ${matched.join(", ")}`);
+    if (missing.length > 0) lines.push(`Missing Verified Skills / Gaps: ${missing.join(", ")}`);
+    if (missingOpt.length > 0) lines.push(`Missing Preferred Skills: ${missingOpt.join(", ")}`);
+    if (missingSections.length > 0) lines.push(`Missing Resume Sections: ${missingSections.join(", ")}`);
+    if (improvements.length > 0) lines.push(`Readiness Signals To Fix: ${improvements.join(" | ")}`);
+    if (jdExp.length > 0) lines.push(`Vacancy Experience Expectations: ${jdExp.join(" | ")}`);
+    if (jdEdu.length > 0) lines.push(`Vacancy Education Expectations: ${jdEdu.join(" | ")}`);
+
+    if (lines.length === 0) {
+        return "";
+    }
+
+    return `\n\n<deterministic_audit>\n${lines.join("\n")}\n</deterministic_audit>`;
+}
+
 /**
  * Generates ATS evaluation feedback using the Groq Chat Completions API (JSON object mode).
  * Enforces prompt injection defenses, request timeouts, schema validation, explicit error handling
@@ -400,15 +456,18 @@ async function generateFeedback(resumeText, role, options = {}) {
 
     const sanitizedResumeText = resumeText
         .slice(0, 12000)
-        .replace(/<\/resume_content>/gi, "[resume_content_end]");
+        .replace(/<\/resume_content>/gi, "[resume_content_end]")
+        .replace(/<\/deterministic_audit>/gi, "[deterministic_audit_end]");
 
-    const userPrompt = `Target Job Role: "${sanitizedRole}"
+    const auditContextBlock = buildDeterministicContextBlock(options.analysisContext);
+
+    const userPrompt = `Target Job Role: "${sanitizedRole}"${auditContextBlock}
 
 <resume_content>
 ${sanitizedResumeText}
 </resume_content>
 
-Analyze the candidate's resume strictly against the target role "${sanitizedRole}". Output only the requested JSON object.`;
+Analyze the candidate's resume strictly against the target role "${sanitizedRole}"${auditContextBlock ? " using the verified <deterministic_audit> findings" : ""}. Output only the requested JSON object.`;
 
     const requestedRetries = Number.isInteger(options.max503Retries)
         ? options.max503Retries
@@ -486,5 +545,6 @@ generateFeedback.classifyAiError = classifyAiError;
 generateFeedback.extractHttpStatus = extractHttpStatus;
 generateFeedback.sanitizeErrorMessage = sanitizeErrorMessage;
 generateFeedback.parseAndValidateFeedback = parseAndValidateFeedback;
+generateFeedback.buildDeterministicContextBlock = buildDeterministicContextBlock;
 
 module.exports = generateFeedback;

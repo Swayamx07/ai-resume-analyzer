@@ -184,6 +184,51 @@ test("P1-06: retries transient 503 up to bound, verifies fetch adapter, and enfo
             () => parseAndValidateFeedback("{}", "content_filter"),
             (err) => err instanceof AiServiceError && err.code === "GROQ_CONTENT_BLOCKED"
         );
+
+        // Prompt includes structured deterministic audit findings when analysisContext is passed
+        let sentMessages = null;
+        const mockWithAudit = {
+            chat: {
+                completions: {
+                    create: async (payload) => {
+                        sentMessages = payload.messages;
+                        return {
+                            choices: [{
+                                finish_reason: "stop",
+                                message: {
+                                    content: JSON.stringify({
+                                        summary: "Aligned summary.",
+                                        strengths: ["Node.js"],
+                                        missingSkills: ["Docker", "PostgreSQL"],
+                                        suggestions: ["Containerize an API using Docker."],
+                                        careerAdvice: "Close the database and container gaps."
+                                    })
+                                }
+                            }]
+                        };
+                    }
+                }
+            }
+        };
+        const aligned = await generateFeedback("Resume text with Node.js", "Backend Developer", {
+            client: mockWithAudit,
+            analysisContext: {
+                analysisMode: "job_description",
+                evaluationStatus: "COMPLETE_EVALUATION",
+                matchScore: 67,
+                compositeScore: 71,
+                matchedSkills: ["Node.js"],
+                missingSkills: ["Docker", "PostgreSQL"],
+                missingSections: ["experience"],
+                readinessImprovements: ["Add measurable impact metrics."]
+            }
+        });
+        assert.strictEqual(aligned.summary, "Aligned summary.");
+        const userMsg = sentMessages.find((m) => m.role === "user").content;
+        assert(userMsg.includes("<deterministic_audit>"));
+        assert(userMsg.includes("Missing Verified Skills / Gaps: Docker, PostgreSQL"));
+        assert(userMsg.includes("Missing Resume Sections: experience"));
+        assert(userMsg.includes("Verified Match Score: 67%"));
     } finally {
         if (prevKey === undefined) delete process.env.GROQ_API_KEY;
         else process.env.GROQ_API_KEY = prevKey;

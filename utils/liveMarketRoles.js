@@ -72,7 +72,7 @@ async function fetchJsonWithTimeout(url, fetcher, timeoutMs = REQUEST_TIMEOUT_MS
 function buildMarketConsensusRole(roleTitle, postings = []) {
     const cleanPostings = (postings || [])
         .filter((p) => p && typeof p.description === "string" && stripHtmlTags(p.description).length >= 40)
-        .slice(0, 6);
+        .slice(0, 12);
 
     if (cleanPostings.length === 0) {
         return null;
@@ -123,7 +123,11 @@ function buildMarketConsensusRole(roleTitle, postings = []) {
     }
 
     const postingsAnalyzed = cleanPostings.length;
-    const threshold = postingsAnalyzed >= 3 ? 2 : 1;
+    const threshold = postingsAnalyzed >= 6
+        ? Math.max(2, Math.ceil(postingsAnalyzed * 0.25))
+        : postingsAnalyzed >= 3
+            ? 2
+            : 1;
 
     const sortedReqKeys = Array.from(skillCounts.entries())
         .sort((a, b) => b[1] - a[1]);
@@ -199,7 +203,7 @@ async function fetchMarketRoleRequirements(roleTitle, options = {}) {
     if (appId && appKey) {
         const adzunaUrl =
             `https://api.adzuna.com/v1/api/jobs/in/search/1?app_id=${encodeURIComponent(appId)}` +
-            `&app_key=${encodeURIComponent(appKey)}&what=${encodeURIComponent(cleanTitle)}&results_per_page=8`;
+            `&app_key=${encodeURIComponent(appKey)}&what=${encodeURIComponent(cleanTitle)}&results_per_page=12`;
         const data = await fetchJsonWithTimeout(adzunaUrl, fetcher);
         const results = Array.isArray(data?.results) ? data.results : [];
         for (const item of results) {
@@ -216,7 +220,7 @@ async function fetchMarketRoleRequirements(roleTitle, options = {}) {
 
     // 2. Remotive free public API fallback (keyless)
     if (collected.length < 3) {
-        const remotiveUrl = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cleanTitle)}&limit=10`;
+        const remotiveUrl = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(cleanTitle)}&limit=15`;
         const data = await fetchJsonWithTimeout(remotiveUrl, fetcher);
         const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
         for (const item of jobs) {

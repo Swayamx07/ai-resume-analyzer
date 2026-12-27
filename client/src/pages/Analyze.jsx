@@ -352,7 +352,7 @@ export default function Analyze() {
                             isSelected ? "text-[#FBBF24]" : "text-[#B54708]"
                           }`}
                         >
-                          Needs review
+                          Live benchmark
                         </span>
                       ) : typeof job.verifiableSkillCount === "number" ? (
                         <span
@@ -552,6 +552,31 @@ export default function Analyze() {
                     empty="No additional keywords"
                   />
                 </div>
+
+                {jdDetails.vacancyFit && (
+                  <div className="grid sm:grid-cols-2 gap-3 pt-2">
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                        jdDetails.vacancyFit.experience?.status === "gap"
+                          ? "bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]"
+                          : "bg-[#F5F5F2] border-black/8 text-[#1D1D1F]"
+                      }`}
+                    >
+                      <span className="font-bold block mb-0.5">Experience Alignment</span>
+                      <span>{jdDetails.vacancyFit.experience?.summary}</span>
+                    </div>
+                    <div
+                      className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                        jdDetails.vacancyFit.education?.status === "gap"
+                          ? "bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]"
+                          : "bg-[#F5F5F2] border-black/8 text-[#1D1D1F]"
+                      }`}
+                    >
+                      <span className="font-bold block mb-0.5">Education Alignment</span>
+                      <span>{jdDetails.vacancyFit.education?.summary}</span>
+                    </div>
+                  </div>
+                )}
               </section>
             </BlurReveal>
           )}

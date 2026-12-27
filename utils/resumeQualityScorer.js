@@ -10,32 +10,70 @@ const SKILL_DOMAINS = {
     aiData: new Set(["machine learning", "deep learning", "tensorflow", "pytorch", "keras", "pandas", "numpy", "scikit-learn", "nlp", "computer vision", "data science", "llm", "langchain", "hadoop", "spark", "etl", "power bi", "tableau"])
 };
 
-function countSkillEvidenceInContext(resumeText, detectedSkills) {
-    if (!resumeText || !Array.isArray(detectedSkills) || detectedSkills.length === 0) {
-        return 0;
-    }
-    // Check sentences/lines that combine a detected skill with action verbs or metrics (not just a comma list)
-    const lines = resumeText
-        .split(/\r?\n|[.;]/)
-        .map((l) => l.trim())
-        .filter((l) => l.length >= 20 && !/^skills?\s*:/i.test(l));
+function getContextSearchLines(resumeText, sectionAnalysis) {
+    const buckets = sectionAnalysis?.sectionBuckets;
+    const sectionLines = [
+        ...(Array.isArray(buckets?.experienceLines) ? buckets.experienceLines : []),
+        ...(Array.isArray(buckets?.projectsLines) ? buckets.projectsLines : [])
+    ];
 
+    // If explicit Experience/Projects buckets exist, inspect action sentences strictly within them;
+    // otherwise inspect non-Skills/non-Education narrative lines cleanly.
+    const sourceText = sectionLines.length > 0 ? sectionLines.join("\n") : String(resumeText || "");
+    return sourceText
+        .split(/\r?\n|;|\.(?=\s|$)/)
+        .map((l) => l.trim())
+        .filter((l) =>
+            l.length >= 20 &&
+            !/^(?:technical\s+|core\s+|key\s+)?skills?\s*:/i.test(l) &&
+            !/^(?:education|coursework)\s*:/i.test(l)
+        );
+}
+
+function classifySkillEvidence(resumeText, detectedSkills, sectionAnalysis = null) {
+    if (!resumeText || !Array.isArray(detectedSkills) || detectedSkills.length === 0) {
+        return { provenSkills: [], listedOnlySkills: [], provenCount: 0 };
+    }
+
+    const lines = getContextSearchLines(resumeText, sectionAnalysis);
     const actionOrProjectRe = /\b(built|designed|engineered|implemented|developed|optimized|deployed|integrated|created|using|with|via|api|backend|frontend|database|service|pipeline|app|system)\b/i;
-    const evidenced = new Set();
+    const evidencedKeys = new Set();
 
     for (const line of lines) {
         if (!actionOrProjectRe.test(line)) continue;
         const lowerLine = line.toLowerCase();
         for (const skill of detectedSkills) {
             const key = getCanonicalKey(skill);
-            if (!key || evidenced.has(key)) continue;
+            if (!key || evidencedKeys.has(key)) continue;
             if (lowerLine.includes(skill.toLowerCase()) || lowerLine.includes(key)) {
-                evidenced.add(key);
+                evidencedKeys.add(key);
             }
         }
     }
 
-    return evidenced.size;
+    const provenSkills = [];
+    const listedOnlySkills = [];
+    const seen = new Set();
+    for (const skill of detectedSkills) {
+        const key = getCanonicalKey(skill);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        if (evidencedKeys.has(key)) {
+            provenSkills.push(skill);
+        } else {
+            listedOnlySkills.push(skill);
+        }
+    }
+
+    return {
+        provenSkills,
+        listedOnlySkills,
+        provenCount: provenSkills.length
+    };
+}
+
+function countSkillEvidenceInContext(resumeText, detectedSkills, sectionAnalysis = null) {
+    return classifySkillEvidence(resumeText, detectedSkills, sectionAnalysis).provenCount;
 }
 
 /**
@@ -56,6 +94,7 @@ function calculateResumeReadiness({
 } = {}) {
     const sections = sectionAnalysis.sections || {};
     const signals = sectionAnalysis.signals || {};
+    const wordCount = Number(signals.wordCount) || 0;
 
     // 1. Structure & Contact (25 pts)
     const sectionPoints = Object.values(sections).filter(Boolean).length * 4; // up to 20 pts
@@ -63,15 +102,16 @@ function calculateResumeReadiness({
         (signals.hasEmail ? 2 : 0) +
         (signals.hasProfileUrl ? 2 : 0) +
         (signals.hasPhone ? 1 : 0); // up to 5 pts
-    const structureAndContact = Math.min(25, sectionPoints + contactDetailPoints);
+    const sparsePenalty = wordCount > 0 && wordCount < 25 ? 6 : 0;
+    const structureAndContact = Math.max(0, Math.min(25, sectionPoints + contactDetailPoints - sparsePenalty));
 
     // 2. Quantifiable Impact & Experience Evidence (25 pts)
     const metricsCount = Number(signals.metricsCount) || 0;
     const actionVerbCount = Number(signals.actionVerbCount) || 0;
     const dateRangeCount = Number(signals.dateRangeCount) || 0;
 
-    const metricPoints = Math.min(10, metricsCount * 3); // 4 metrics -> 10 pts
-    const verbPoints = Math.min(9, actionVerbCount * 2); // 5 action verbs -> 9 pts
+    const metricPoints = Math.min(10, metricsCount * 3); // 4 unique metrics -> 10 pts
+    const verbPoints = Math.min(9, actionVerbCount * 2); // 5 unique action verbs -> 9 pts
     const timelinePoints = sections.experience && dateRangeCount > 0 ? Math.min(6, dateRangeCount * 3) : (sections.experience ? 2 : 0);
     const quantifiableImpact = Math.min(25, metricPoints + verbPoints + timelinePoints);
 
@@ -85,7 +125,8 @@ function calculateResumeReadiness({
             if (set.has(key)) activeDomains.add(domain);
         }
     }
-    const skillsWithContext = countSkillEvidenceInContext(resumeText, detectedSkills);
+    const evidence = classifySkillEvidence(resumeText, detectedSkills, sectionAnalysis);
+    const skillsWithContext = evidence.provenCount;
     const breadthPoints = Math.min(12, Math.round((Math.min(canonicalKeys.length, 12) / 12) * 12));
     const domainPoints = Math.min(8, activeDomains.size * 2); // 4+ distinct tech domains -> 8 pts
     const contextPoints = canonicalKeys.length > 0
@@ -133,6 +174,9 @@ function calculateResumeReadiness({
     if (canonicalKeys.length >= 4 && skillsWithContext < 3) {
         improvements.push("Reference your listed technical skills inside project/experience descriptions, not only a skill list.");
     }
+    if (wordCount > 0 && wordCount < 60) {
+        improvements.push("Resume text appears unusually brief; ensure it is text-selectable PDF with detailed project/role bullets.");
+    }
 
     const formulaExplanation =
         `General ATS Readiness: ${overallScore}/100 ` +
@@ -157,9 +201,14 @@ function calculateResumeReadiness({
             metricsCount,
             actionVerbCount,
             dateRangeCount,
+            estimatedExperienceYears: Number(signals.estimatedExperienceYears) || 0,
+            detectedDegrees: Array.isArray(signals.detectedDegrees) ? signals.detectedDegrees : [],
+            wordCount,
             uniqueCanonicalSkills: canonicalKeys.length,
             activeDomainCount: activeDomains.size,
             skillsWithContextCount: skillsWithContext,
+            provenSkills: evidence.provenSkills,
+            listedOnlySkills: evidence.listedOnlySkills,
             weightedTopRoleFit: weightedRoleFitPercent
         },
         improvements,
@@ -215,5 +264,6 @@ module.exports = {
     calculateResumeReadiness,
     computeCompositeAtsScore,
     countSkillEvidenceInContext,
+    classifySkillEvidence,
     SKILL_DOMAINS
 };

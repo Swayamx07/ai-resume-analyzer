@@ -58,4 +58,18 @@ test("P1-04: CSV consolidates cleanly and priority roles preserve review flags w
     const devopsSkills = extractSkillsFromText(devopsResume);
     assert(devopsSkills.includes("Ansible"));
     assert.strictEqual(calculateScore(devopsSkills, byKey.get("devops-engineer")).matchScore, 100);
+
+    // 6. Catalogue sorts rich evaluable roles (>= 4 skills) ahead of thin (< 4 skills) and review-only roles
+    const { formatAndSortCatalogueRoles } = require("../repositories/jobRoleRepository");
+    const sorted = formatAndSortCatalogueRoles([
+        { roleKey: "back-end-developer", displayTitle: "Back End Developer", canReliablyEvaluate: false, verifiableSkillCount: 0, requiredSkills: ["databases"] },
+        { roleKey: "tiny-role", displayTitle: "Alpha Tiny Role", canReliablyEvaluate: true, verifiableSkillCount: 2, requiredSkills: ["git", "sql"] },
+        { roleKey: "java-developer", displayTitle: "Java Developer", canReliablyEvaluate: true, verifiableSkillCount: 10, requiredSkills: new Array(10).fill("java") }
+    ]);
+    assert.strictEqual(sorted[0].roleKey, "java-developer");
+    assert.strictEqual(sorted[1].roleKey, "tiny-role");
+    assert.strictEqual(sorted[2].roleKey, "back-end-developer");
+    assert.strictEqual(sorted[0].hasRichRequirements, true);
+    assert.strictEqual(sorted[1].hasRichRequirements, false);
+    assert.strictEqual(sorted[2].liveMarketFallbackEligible, true);
 });

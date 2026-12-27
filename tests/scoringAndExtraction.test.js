@@ -78,4 +78,27 @@ test("Resume section analyzer detects standard sections accurately and rejects s
     assert.strictEqual(falsePositives.sections.experience, false);
     assert.strictEqual(falsePositives.sections.projects, false);
     assert.strictEqual(falsePositives.sections.contact, false);
+
+    // Prose sentences mentioning "internship", "experience", or "projects" must not trigger fake sections
+    const proseResume = analyzeSections(
+        "Summary: Motivated Computer Science student looking for an internship to gain experience and build real-world projects.\n" +
+        "Education: B.Tech in CS (2022 - 2026)"
+    );
+    assert.strictEqual(proseResume.sections.experience, false);
+    assert.strictEqual(proseResume.sections.projects, false);
+    assert.strictEqual(proseResume.sections.skills, false);
+    assert.strictEqual(proseResume.signals.estimatedExperienceYears, 0, "Education years must not count as work experience");
+
+    // Experience section merges overlapping spans and distinguishes proven vs listed-only skills
+    const experienced = analyzeSections(
+        "Experience:\n" +
+        "Backend Engineer, Acme (2021 - 2024)\n" +
+        "- Built Node.js microservices and PostgreSQL pipelines.\n" +
+        "Contract Advisor (2022 - 2023)\n" +
+        "Skills: Node.js, PostgreSQL, Docker, Kubernetes\n" +
+        "Education: B.Tech 2017 - 2021"
+    );
+    assert.strictEqual(experienced.sections.experience, true);
+    assert.strictEqual(experienced.sections.skills, true);
+    assert.strictEqual(experienced.signals.estimatedExperienceYears, 3, "Overlapping 2021-2024 + 2022-2023 should merge to 3 yrs and exclude 2017-2021 degree");
 });
